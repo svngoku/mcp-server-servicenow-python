@@ -8,9 +8,20 @@ A Model Completion Protocol (MCP) server implementation for ServiceNow, allowing
   <img width="380" height="200" src="https://glama.ai/mcp/servers/@osomai/servicenow-mcp/badge" alt="ServiceNow Server MCP server" />
 </a>
 
+## Deploy
+
+Use the following button to clone the repository and directly deploy the server to Alpic:
+
+[![Deploy on Alpic](https://assets.alpic.ai/button.svg)](https://app.alpic.ai/new/clone?repositoryUrl=https%3A%2F%2Fgithub.com%2Falpic-ai%2Fservicenow-mcp)
+
 ## Overview
 
 This project implements an MCP server that enables Claude to connect to ServiceNow instances, retrieve data, and perform actions through the ServiceNow API. It serves as a bridge between Claude and ServiceNow, allowing for seamless integration.
+
+The server supports multiple transport modes:
+- **Streamable HTTP** (default, Alpic-compatible) - stateless HTTP transport for cloud deployment
+- **Server-Sent Events (SSE)** - via Starlette/Uvicorn for web-based integrations
+- **stdio** - for local Claude Desktop integration
 
 ## Features
 
@@ -55,6 +66,48 @@ This project implements an MCP server that enables Claude to connect to ServiceN
    ```
 
 ## Usage
+
+### Streamable HTTP Mode (Alpic-Compatible)
+
+The recommended mode for cloud deployment and Alpic. The server runs as an HTTP endpoint with Streamable HTTP transport.
+
+#### Starting the HTTP Server
+
+```bash
+# Using uv (recommended)
+uv run main.py
+
+# Or with explicit environment variables
+SERVICENOW_INSTANCE_URL=https://your-instance.service-now.com \
+SERVICENOW_USERNAME=your-username \
+SERVICENOW_PASSWORD=your-password \
+SERVICENOW_AUTH_TYPE=basic \
+uv run main.py
+```
+
+By default, the server listens on port `3000` (set `PORT` env var to override).
+
+The server exposes the MCP endpoint at:
+- `POST /mcp` - The main MCP message endpoint for Streamable HTTP transport
+
+#### Environment Variables for HTTP Mode
+
+| Variable | Required | Description |
+|----------|----------|-------------|
+| `SERVICENOW_INSTANCE_URL` | Yes | ServiceNow instance URL |
+| `SERVICENOW_USERNAME` | Yes* | Username for basic auth |
+| `SERVICENOW_PASSWORD` | Yes* | Password for basic auth |
+| `SERVICENOW_AUTH_TYPE` | No | Authentication type: `basic`, `oauth`, `api_key` (default: `basic`) |
+| `SERVICENOW_CLIENT_ID` | Yes** | OAuth client ID |
+| `SERVICENOW_CLIENT_SECRET` | Yes** | OAuth client secret |
+| `SERVICENOW_API_KEY` | Yes*** | API key for api_key auth |
+| `SERVICENOW_DEBUG` | No | Enable debug logging (`true`/`false`) |
+| `MCP_TOOL_PACKAGE` | No | Tool package to load (default: `full`) |
+| `PORT` | No | HTTP server port (default: `3000`) |
+
+\* Required for basic auth. \*\* Required for OAuth. \*\*\* Required for API key auth.
+
+> **Note for Alpic Deployment:** These environment variables are configured as **server-side deployment settings** in your Alpic project (Dashboard → Environments → Environment Variables). They are not provided by individual MCP clients connecting to your server. Each Alpic environment can point to a different ServiceNow instance, making it easy to maintain separate dev/staging/prod deployments. For shared team use, configure the credentials once per environment and share the deployment URL with your team.
 
 ### Standard (stdio) Mode
 

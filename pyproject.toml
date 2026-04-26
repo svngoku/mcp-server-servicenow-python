@@ -11,16 +11,20 @@ requires-python = ">=3.11"
 license = {file = "LICENSE"}
 authors = [
     {name = "ServiceNow MCP Contributors"},
+    {name = "Alpic"},
 ]
+keywords = ["mcp", "llm", "alpic", "python", "servicenow"]
 classifiers = [
     "Development Status :: 3 - Alpha",
     "Intended Audience :: Developers",
     "License :: OSI Approved :: MIT License",
     "Programming Language :: Python :: 3",
     "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
 ]
 dependencies = [
-    "mcp[cli]==1.3.0",
+    "mcp[cli]>=1.26.0",
     "requests>=2.28.0",
     "pydantic>=2.0.0",
     "python-dotenv>=1.0.0",
