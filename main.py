@@ -251,9 +251,8 @@ def main() -> None:
     mcp = build_fastmcp_server(config)
 
     # Run with Streamable HTTP transport (Alpic-compatible)
-    port = int(os.getenv("PORT", "3000"))
-    logger.info(f"Starting Streamable HTTP server on port {port}...")
-    mcp.run(transport="streamable-http", port=port)
+    logger.info("Starting Streamable HTTP server...")
+    mcp.run(transport="streamable-http")
 
 
 if __name__ == "__main__":
