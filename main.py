@@ -230,7 +230,10 @@ def build_fastmcp_server(config: ServerConfig) -> FastMCP:
         )
         logger.debug("Registered tool: list_tool_packages")
 
-    logger.info(f"FastMCP server built with {len(list(mcp._tools))} tools.")
+    total_tools = len(server_instance.enabled_tool_names)
+    if server_instance.current_package_name != "none":
+        total_tools += 1  # list_tool_packages
+    logger.info(f"FastMCP server built with {total_tools} tools.")
     return mcp
 
 
