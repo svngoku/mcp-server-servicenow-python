@@ -157,6 +157,14 @@ from servicenow_mcp.tools.report_tools import (
 from servicenow_mcp.tools.schema_tools import (
     get_table_schema,
 )
+from servicenow_mcp.tools.custom_table_tools import (
+    list_custom_tables,
+    list_table_records,
+    get_table_record,
+    create_table_record,
+    update_table_record,
+    delete_table_record,
+)
 # from servicenow_mcp.tools.request_tools import create_request, update_request
 
 __all__ = [
@@ -306,4 +314,12 @@ __all__ = [
 
     # schema tools
     "get_table_schema",
+
+    # Custom / generic table tools (DYNAMIC table_name at runtime)
+    "list_custom_tables",
+    "list_table_records",
+    "get_table_record",
+    "create_table_record",
+    "update_table_record",
+    "delete_table_record",
 ] 

@@ -427,6 +427,23 @@ from servicenow_mcp.tools.schema_tools import (
 from servicenow_mcp.tools.schema_tools import (
     get_table_schema as get_table_schema_tool,
 )
+from servicenow_mcp.tools.custom_table_tools import (
+    ListCustomTablesParams,
+    ListTableRecordsParams,
+    GetTableRecordParams,
+    CreateTableRecordParams,
+    UpdateTableRecordParams,
+    DeleteTableRecordParams,
+    TableRecordResponse,
+)
+from servicenow_mcp.tools.custom_table_tools import (
+    list_custom_tables as list_custom_tables_tool,
+    list_table_records as list_table_records_tool,
+    get_table_record as get_table_record_tool,
+    create_table_record as create_table_record_tool,
+    update_table_record as update_table_record_tool,
+    delete_table_record as delete_table_record_tool,
+)
 
 from servicenow_mcp.auth.auth_manager import AuthManager
 from servicenow_mcp.utils.config import ServerConfig
@@ -1265,6 +1282,49 @@ def get_tool_definitions(
             GetTableSchemaParams,
             Dict[str, Any],
             "Get the schema of a ServiceNow table.",
+            "raw_dict",
+        ),
+        # Custom / generic table CRUD — DYNAMIC table_name at runtime (any x_/u_/OOB)
+        "list_custom_tables": (
+            list_custom_tables_tool,
+            ListCustomTablesParams,
+            TableRecordResponse,
+            "Discover custom/scoped tables dynamically (x_* and u_*) from sys_db_object. Pass any returned name into the CRUD tools.",
+            "raw_dict",
+        ),
+        "list_table_records": (
+            list_table_records_tool,
+            ListTableRecordsParams,
+            TableRecordResponse,
+            "DYNAMIC: list/query records from any table by passing table_name at runtime (any x_* scoped, u_* custom, or OOB table).",
+            "raw_dict",
+        ),
+        "get_table_record": (
+            get_table_record_tool,
+            GetTableRecordParams,
+            TableRecordResponse,
+            "DYNAMIC: get one record by sys_id from any table_name passed at runtime.",
+            "raw_dict",
+        ),
+        "create_table_record": (
+            create_table_record_tool,
+            CreateTableRecordParams,
+            TableRecordResponse,
+            "DYNAMIC: create a record in any table_name passed at runtime.",
+            "raw_dict",
+        ),
+        "update_table_record": (
+            update_table_record_tool,
+            UpdateTableRecordParams,
+            TableRecordResponse,
+            "DYNAMIC: update a record in any table_name passed at runtime.",
+            "raw_dict",
+        ),
+        "delete_table_record": (
+            delete_table_record_tool,
+            DeleteTableRecordParams,
+            TableRecordResponse,
+            "DYNAMIC: delete a record from any table_name passed at runtime.",
             "raw_dict",
         ),
     }

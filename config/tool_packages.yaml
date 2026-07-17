@@ -172,7 +172,24 @@ system_administrator:
 schema_manager:
   # Schema Management
   - get_table_schema
+  # Custom / generic table access (dynamic table_name)
+  - list_custom_tables
+  - list_table_records
+  - get_table_record
+  - create_table_record
+  - update_table_record
+  - delete_table_record
 
+custom_tables:
+  # DYNAMIC CRUD for any table_name at runtime (OOB + scoped x_* + global u_*)
+  - get_table_schema
+  - list_custom_tables
+  - list_table_records
+  - get_table_record
+  - create_table_record
+  - update_table_record
+  - delete_table_record
+  - search_any_table
 
 get_request_tools:
   - get_article
@@ -211,6 +228,9 @@ get_request_tools:
   - list_workflow_versions
   - list_workflows
   - search_any_table
+  - list_custom_tables
+  - list_table_records
+  - get_table_record
 
 full:
   # Incident Management
@@ -363,3 +383,10 @@ full:
   - search_any_table
   # Schema Management
   - get_table_schema
+  # Custom / generic table CRUD (DYNAMIC table_name)
+  - list_custom_tables
+  - list_table_records
+  - get_table_record
+  - create_table_record
+  - update_table_record
+  - delete_table_record
