@@ -45,10 +45,38 @@ class TestCustomTableTools(unittest.TestCase):
             "Authorization": "Basic dGVzdDp0ZXN0",
         }
         self.custom_table = "x_imev_service_cen_demand"
+        self.sys_id = "0123456789abcdef0123456789abcdef"
 
     def test_invalid_table_name_rejected(self):
         with self.assertRaises(ValueError):
             ListTableRecordsParams(table_name="../etc/passwd")
+
+    def test_invalid_sys_id_rejected(self):
+        for bad in ("", "abc123", "missing", "abc/def", "abc?x=1", "abc#frag", "g" * 32):
+            with self.subTest(sys_id=bad):
+                with self.assertRaises(ValueError):
+                    GetTableRecordParams(table_name=self.custom_table, sys_id=bad)
+                with self.assertRaises(ValueError):
+                    UpdateTableRecordParams(
+                        table_name=self.custom_table,
+                        sys_id=bad,
+                        data={"state": "2"},
+                    )
+                with self.assertRaises(ValueError):
+                    DeleteTableRecordParams(table_name=self.custom_table, sys_id=bad)
+
+    def test_sys_id_normalized_to_lowercase(self):
+        params = GetTableRecordParams(
+            table_name=self.custom_table,
+            sys_id="0123456789ABCDEF0123456789ABCDEF",
+        )
+        self.assertEqual(params.sys_id, self.sys_id)
+
+    def test_invalid_name_contains_rejected(self):
+        with self.assertRaises(ValueError):
+            ListCustomTablesParams(name_contains="foo-bar")
+        with self.assertRaises(ValueError):
+            ListCustomTablesParams(name_contains="foo bar")
 
     def test_table_name_normalized_to_lowercase(self):
         params = ListTableRecordsParams(table_name="X_IMEV_SERVICE_CEN_DEMAND", limit=1)
@@ -199,22 +227,22 @@ class TestCustomTableTools(unittest.TestCase):
         mock_response.raise_for_status.return_value = None
         mock_response.json.return_value = {
             "result": {
-                "sys_id": "abc123",
+                "sys_id": self.sys_id,
                 "number": "DEM0001",
                 "short_description": "Demand 1",
             }
         }
         mock_get.return_value = mock_response
 
-        params = GetTableRecordParams(table_name=self.custom_table, sys_id="abc123")
+        params = GetTableRecordParams(table_name=self.custom_table, sys_id=self.sys_id)
         result = get_table_record(self.config, self.auth_manager, params)
 
         self.assertTrue(result.success)
-        self.assertEqual(result.sys_id, "abc123")
+        self.assertEqual(result.sys_id, self.sys_id)
         self.assertEqual(result.record["number"], "DEM0001")
         self.assertEqual(
             mock_get.call_args[0][0],
-            f"{self.config.api_url}/table/{self.custom_table}/abc123",
+            f"{self.config.api_url}/table/{self.custom_table}/{self.sys_id}",
         )
 
     @patch("servicenow_mcp.tools.custom_table_tools.requests.post")
@@ -224,7 +252,7 @@ class TestCustomTableTools(unittest.TestCase):
         mock_response.raise_for_status.return_value = None
         mock_response.json.return_value = {
             "result": {
-                "sys_id": "new123",
+                "sys_id": "fedcba9876543210fedcba9876543210",
                 "number": "DEM0002",
                 "short_description": "New demand",
             }
@@ -242,7 +270,7 @@ class TestCustomTableTools(unittest.TestCase):
         result = create_table_record(self.config, self.auth_manager, params)
 
         self.assertTrue(result.success)
-        self.assertEqual(result.sys_id, "new123")
+        self.assertEqual(result.sys_id, "fedcba9876543210fedcba9876543210")
         self.assertEqual(result.record["number"], "DEM0002")
         self.assertEqual(
             mock_post.call_args[0][0],
@@ -279,7 +307,7 @@ class TestCustomTableTools(unittest.TestCase):
         mock_response.raise_for_status.return_value = None
         mock_response.json.return_value = {
             "result": {
-                "sys_id": "abc123",
+                "sys_id": self.sys_id,
                 "state": "2",
             }
         }
@@ -287,16 +315,16 @@ class TestCustomTableTools(unittest.TestCase):
 
         params = UpdateTableRecordParams(
             table_name=self.custom_table,
-            sys_id="abc123",
+            sys_id=self.sys_id,
             data={"state": "2", "sys_updated_by": "admin"},
         )
         result = update_table_record(self.config, self.auth_manager, params)
 
         self.assertTrue(result.success)
-        self.assertEqual(result.sys_id, "abc123")
+        self.assertEqual(result.sys_id, self.sys_id)
         self.assertEqual(
             mock_patch.call_args[0][0],
-            f"{self.config.api_url}/table/{self.custom_table}/abc123",
+            f"{self.config.api_url}/table/{self.custom_table}/{self.sys_id}",
         )
         self.assertEqual(mock_patch.call_args[1]["json"], {"state": "2"})
 
@@ -307,21 +335,24 @@ class TestCustomTableTools(unittest.TestCase):
         mock_response.raise_for_status.return_value = None
         mock_delete.return_value = mock_response
 
-        params = DeleteTableRecordParams(table_name=self.custom_table, sys_id="abc123")
+        params = DeleteTableRecordParams(table_name=self.custom_table, sys_id=self.sys_id)
         result = delete_table_record(self.config, self.auth_manager, params)
 
         self.assertTrue(result.success)
         self.assertIn("deleted successfully", result.message)
         self.assertEqual(
             mock_delete.call_args[0][0],
-            f"{self.config.api_url}/table/{self.custom_table}/abc123",
+            f"{self.config.api_url}/table/{self.custom_table}/{self.sys_id}",
         )
 
     @patch("servicenow_mcp.tools.custom_table_tools.requests.delete")
     def test_delete_table_record_failure(self, mock_delete):
         mock_delete.side_effect = requests.RequestException("not found")
 
-        params = DeleteTableRecordParams(table_name=self.custom_table, sys_id="missing")
+        params = DeleteTableRecordParams(
+            table_name=self.custom_table,
+            sys_id="aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        )
         result = delete_table_record(self.config, self.auth_manager, params)
 
         self.assertFalse(result.success)

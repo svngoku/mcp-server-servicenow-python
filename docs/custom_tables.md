@@ -9,13 +9,14 @@ Oriented to **custom and scoped tables** (`x_*` application-scoped,
 
 Endpoint pattern (official Table API):
 
-```
-GET|POST|PATCH|DELETE /api/now/table/{table_name}
+```text
+GET|POST /api/now/table/{table_name}
+GET|PATCH|DELETE /api/now/table/{table_name}/{sys_id}
 ```
 
 Example for a scoped custom table:
 
-```
+```text
 GET /api/now/table/x_imev_service_cen_demand?sysparm_limit=1
 ```
 

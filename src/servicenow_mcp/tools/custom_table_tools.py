@@ -31,6 +31,8 @@ logger = logging.getLogger(__name__)
 
 # Letters, digits, underscore — covers OOB, u_ global custom, and x_ scoped tables
 _TABLE_NAME_PATTERN = re.compile(r"^[a-z][a-z0-9_]*$")
+_SYS_ID_PATTERN = re.compile(r"^[0-9a-f]{32}$")
+_NAME_CONTAINS_PATTERN = re.compile(r"^[a-zA-Z0-9_]+$")
 
 _ACL_HINT = (
     "If this is a scoped/custom table, confirm: (1) Allow access to this table "
@@ -52,6 +54,42 @@ def _validate_table_name(table_name: str) -> str:
             "(scoped custom: 'x_imev_service_cen_demand'; global custom: 'u_my_table')."
         )
     return normalized
+
+
+def _validate_sys_id(sys_id: str) -> str:
+    """Validate a ServiceNow sys_id before interpolating it into request URLs."""
+    if not sys_id or not isinstance(sys_id, str):
+        raise ValueError("sys_id is required")
+
+    normalized = sys_id.strip().lower()
+    if any(char in normalized for char in ("/", "?", "#")):
+        raise ValueError(
+            f"Invalid sys_id '{sys_id}'. "
+            "Must not contain URL path or fragment characters (/ ? #)."
+        )
+    if not _SYS_ID_PATTERN.fullmatch(normalized):
+        raise ValueError(
+            f"Invalid sys_id '{sys_id}'. "
+            "Must be a 32-character hexadecimal identifier."
+        )
+    return normalized
+
+
+def _validate_name_contains(value: Optional[str]) -> Optional[str]:
+    """Validate name_contains; reject unsupported characters instead of rewriting."""
+    if value is None:
+        return None
+
+    stripped = value.strip()
+    if not stripped:
+        return None
+
+    if not _NAME_CONTAINS_PATTERN.fullmatch(stripped):
+        raise ValueError(
+            f"Invalid name_contains '{value}'. "
+            "Use alphanumeric characters and underscores only."
+        )
+    return stripped
 
 
 def _is_custom_or_scoped_table(table_name: str) -> bool:
@@ -116,6 +154,11 @@ class ListCustomTablesParams(BaseModel):
     )
     limit: int = Field(50, description="Maximum number of tables to return", ge=1, le=1000)
     offset: int = Field(0, description="Pagination offset", ge=0)
+
+    @field_validator("name_contains")
+    @classmethod
+    def validate_name_contains(cls, value: Optional[str]) -> Optional[str]:
+        return _validate_name_contains(value)
 
 
 class ListTableRecordsParams(BaseModel):
@@ -207,6 +250,11 @@ class GetTableRecordParams(BaseModel):
     def validate_table_name(cls, value: str) -> str:
         return _validate_table_name(value)
 
+    @field_validator("sys_id")
+    @classmethod
+    def validate_sys_id(cls, value: str) -> str:
+        return _validate_sys_id(value)
+
 
 class CreateTableRecordParams(BaseModel):
     """Parameters for creating a record in a ServiceNow table."""
@@ -273,6 +321,11 @@ class UpdateTableRecordParams(BaseModel):
     def validate_table_name(cls, value: str) -> str:
         return _validate_table_name(value)
 
+    @field_validator("sys_id")
+    @classmethod
+    def validate_sys_id(cls, value: str) -> str:
+        return _validate_sys_id(value)
+
 
 class DeleteTableRecordParams(BaseModel):
     """Parameters for deleting a record from a ServiceNow table."""
@@ -289,6 +342,11 @@ class DeleteTableRecordParams(BaseModel):
     @classmethod
     def validate_table_name(cls, value: str) -> str:
         return _validate_table_name(value)
+
+    @field_validator("sys_id")
+    @classmethod
+    def validate_sys_id(cls, value: str) -> str:
+        return _validate_sys_id(value)
 
 
 class TableRecordResponse(BaseModel):
@@ -402,10 +460,8 @@ def list_custom_tables(
         query_parts.append("^OR".join(name_filters))
 
     if params.name_contains:
-        # Keep filter alphanumeric/underscore-ish for encoded query safety
-        safe = re.sub(r"[^a-zA-Z0-9_]", "", params.name_contains.strip())
-        if safe:
-            query_parts.append(f"nameLIKE{safe}")
+        # Validated on the params model — reject invalid chars, do not rewrite
+        query_parts.append(f"nameLIKE{params.name_contains}")
 
     query_parts.append("ORDERBYname")
     sysparm_query = "^".join(query_parts)
