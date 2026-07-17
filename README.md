@@ -300,6 +300,19 @@ The default `config/tool_packages.yaml` includes the following role-based packag
 #### Problem Tools 
 1. **create_problem** - Create a new problem in ServiceNow
 
+#### Custom / Generic Table Tools
+
+**Dynamic:** pass any `table_name` at runtime (any `x_*` scoped, `u_*` custom, or OOB). Not hardcoded to a single table. See [docs/custom_tables.md](docs/custom_tables.md).
+
+1. **list_custom_tables** - Discover custom/scoped tables (`x_*` / `u_*`) from the instance
+2. **list_table_records** - List or query records from any table
+3. **get_table_record** - Get a single record by sys_id from any table
+4. **create_table_record** - Create a record in any table
+5. **update_table_record** - Update a record in any table
+6. **delete_table_record** - Delete a record from any table
+7. **get_table_schema** - Get column schema for one or more tables
+8. **search_any_table** - Lightweight table search (also available under report tools)
+
 #### Workflow Management Tools
 
 1. **list_workflows** - List workflows from ServiceNow
@@ -515,6 +528,16 @@ Below are some example natural language queries you can use with Claude to inter
 - "Create a UI policy for the 'Software Request' item (sys_id: abc...) named 'Show Justification' that applies when 'software_cost' is greater than 100."
 - "For the UI policy 'Show Justification' (sys_id: def...), add an action to make the 'business_justification' variable visible and mandatory."
 - "Create another action for policy 'Show Justification' to hide the 'alternative_software' variable."
+
+#### Custom Table Examples
+- "List custom and scoped tables on this instance"
+- "Find scoped tables whose name contains demand"
+- "Get the schema for the custom table x_imev_service_cen_demand"
+- "List one record from x_imev_service_cen_demand"
+- "Query any scoped table I name by passing table_name at runtime"
+- "Create a record in x_imev_service_cen_demand with short_description 'New demand'"
+- "Update record abc123 in x_imev_service_cen_demand and set state to 2"
+- "Delete record abc123 from x_imev_service_cen_demand"
 
 ### Example Scripts
 
