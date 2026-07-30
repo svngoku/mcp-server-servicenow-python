@@ -547,7 +547,9 @@ def create_user(
 
         return UserResponse(
             success=True,
-            message="User created successfully. The sys_id of the user is: " + result.get("sys_id"),
+            # The sys_id is carried by user_id below; concatenating it into the
+            # message duplicated it and raised TypeError when ServiceNow omitted it.
+            message="User created successfully",
             user_id=result.get("sys_id"),
             user_name=result.get("user_name"),
         )

@@ -1,13 +1,25 @@
 """
-ServiceNow MCP Server - Alpic-Ready Streamable HTTP Transport
+ServiceNow MCP Server - Streamable HTTP entrypoint
 
-This module provides a FastMCP-based entrypoint for the ServiceNow MCP server
-using Streamable HTTP transport, compatible with Alpic deployment.
+Serves the ServiceNow MCP server over the Streamable HTTP transport, suitable for
+container/Alpic deployment.
+
+This shares the single ServiceNowMCP tool registry with the stdio entrypoint
+(`servicenow_mcp.cli`) rather than re-registering tools through a second
+framework, so the two transports cannot drift apart.
+
+Under protocol revision 2026-07-28 this endpoint is stateless: there is no
+initialize handshake and no Mcp-Session-Id, so any instance can serve any request
+and no sticky routing or shared session store is required. The SDK transport
+still serves pre-2026 clients on the same endpoint.
 
 Usage:
     uv run main.py
 
 Environment variables:
+    HOST - Address to bind (default: 0.0.0.0)
+    PORT - Port to listen on (default: 3000)
+    MCP_HTTP_PATH - HTTP path to serve MCP on (default: /mcp)
     SERVICENOW_INSTANCE_URL - ServiceNow instance URL
     SERVICENOW_USERNAME - ServiceNow username
     SERVICENOW_PASSWORD - ServiceNow password
@@ -21,18 +33,14 @@ Environment variables:
     MCP_TOOL_PACKAGE - Tool package to load (default: full)
 """
 
-import inspect
-import json
 import logging
 import os
-from functools import wraps
-from typing import Any, Callable, Dict, Type
 
+import uvicorn
 from dotenv import load_dotenv
-from mcp.server.fastmcp import FastMCP
-from pydantic import BaseModel
+from mcp.server.transport_security import TransportSecuritySettings
 
-from servicenow_mcp.server import ServiceNowMCP, serialize_tool_output
+from servicenow_mcp.server import ServiceNowMCP
 from servicenow_mcp.utils.config import (
     ApiKeyConfig,
     AuthConfig,
@@ -107,152 +115,86 @@ def create_config_from_env() -> ServerConfig:
     )
 
 
-def create_tool_wrapper(
-    tool_name: str,
-    impl_func: Callable,
-    params_model: Type[BaseModel],
-    description: str,
-    server_instance: ServiceNowMCP,
-) -> Callable:
+LOOPBACK_HOSTS = {"127.0.0.1", "localhost", "::1"}
+
+
+def _transport_security(host: str) -> TransportSecuritySettings | None:
+    """Resolve Host/Origin validation settings for the bind address.
+
+    Returning None lets the SDK apply its own default, which enables DNS-rebinding
+    protection scoped to localhost for a loopback bind. For a non-loopback bind the
+    SDK applies no protection, so an allowlist has to be supplied explicitly via
+    MCP_ALLOWED_HOSTS / MCP_ALLOWED_ORIGINS (comma-separated, `host:*` patterns
+    accepted) if the endpoint is reachable beyond a trusted network boundary.
     """
-    Create a FastMCP-compatible wrapper function from an existing ServiceNow tool.
+    allowed_hosts = [h for h in os.getenv("MCP_ALLOWED_HOSTS", "").split(",") if h.strip()]
+    allowed_origins = [o for o in os.getenv("MCP_ALLOWED_ORIGINS", "").split(",") if o.strip()]
 
-    The wrapper dynamically constructs a function signature matching the Pydantic
-    model fields so that FastMCP can generate the correct JSON schema.
+    if allowed_hosts or allowed_origins:
+        return TransportSecuritySettings(
+            enable_dns_rebinding_protection=True,
+            allowed_hosts=[h.strip() for h in allowed_hosts],
+            allowed_origins=[o.strip() for o in allowed_origins],
+        )
+
+    if host not in LOOPBACK_HOSTS:
+        logger.warning(
+            "Binding %s: the MCP endpoint accepts tool calls from any client that can "
+            "reach it, using this server's ServiceNow credentials. This server does not "
+            "authenticate callers, so restrict access at the network boundary and set "
+            "MCP_ALLOWED_HOSTS / MCP_ALLOWED_ORIGINS to enable Host/Origin validation.",
+            host,
+        )
+    return None
+
+
+def build_http_app(config: ServerConfig, *, host: str, debug: bool = False):
     """
-    # Build inspect.Parameter list from Pydantic model fields
-    parameters = []
-    annotations: Dict[str, Any] = {}
+    Build the Starlette app serving the ServiceNow MCP server over Streamable HTTP.
 
-    for field_name, field_info in params_model.model_fields.items():
-        default = field_info.default
-        annotation = field_info.annotation
+    Tools come from the same ServiceNowMCP registry the stdio entrypoint uses.
 
-        if default is ... or default is inspect.Parameter.empty:
-            param = inspect.Parameter(
-                name=field_name,
-                kind=inspect.Parameter.KEYWORD_ONLY,
-                default=inspect.Parameter.empty,
-                annotation=annotation,
-            )
-        else:
-            param = inspect.Parameter(
-                name=field_name,
-                kind=inspect.Parameter.KEYWORD_ONLY,
-                default=default,
-                annotation=annotation,
-            )
-        parameters.append(param)
-        annotations[field_name] = annotation
-
-    # Add return annotation
-    annotations["return"] = str
-
-    sig = inspect.Signature(parameters)
-
-    @wraps(impl_func)
-    def wrapper(**kwargs: Any) -> str:
-        """Auto-generated FastMCP tool wrapper."""
-        params = params_model(**kwargs)
-        result = impl_func(server_instance.config, server_instance.auth_manager, params)
-        return serialize_tool_output(result, tool_name)
-
-    # Assign metadata for FastMCP schema generation
-    wrapper.__name__ = tool_name
-    wrapper.__doc__ = description
-    wrapper.__signature__ = sig  # type: ignore[attr-defined]
-    wrapper.__annotations__ = annotations
-
-    return wrapper
-
-
-def create_list_tool_packages_wrapper(server_instance: ServiceNowMCP) -> Callable:
-    """Create a FastMCP wrapper for the list_tool_packages introspection tool."""
-    parameters = [
-        inspect.Parameter(
-            name="random_string",
-            kind=inspect.Parameter.KEYWORD_ONLY,
-            default="",
-            annotation=str,
-        ),
-    ]
-    sig = inspect.Signature(parameters)
-
-    @wraps(server_instance._list_tool_packages_impl)
-    def wrapper(random_string: str = "") -> str:
-        """List available tool packages and the currently loaded one."""
-        result = server_instance._list_tool_packages_impl()
-        return json.dumps(result, indent=2)
-
-    wrapper.__name__ = "list_tool_packages"
-    wrapper.__doc__ = "Lists available tool packages and the currently loaded one."
-    wrapper.__signature__ = sig  # type: ignore[attr-defined]
-    wrapper.__annotations__ = {"random_string": str, "return": str}
-
-    return wrapper
-
-
-def build_fastmcp_server(config: ServerConfig) -> FastMCP:
+    `host` is forwarded to the SDK because it decides transport security defaults:
+    for a loopback host the SDK auto-enables DNS-rebinding protection scoped to
+    localhost, which would reject the external requests a container must accept.
     """
-    Build a FastMCP server instance with all enabled ServiceNow tools registered.
-    """
-    mcp = FastMCP("ServiceNow MCP", stateless_http=True)
-    server_instance = ServiceNowMCP(config)
+    controller = ServiceNowMCP(config)
 
     logger.info(
-        f"Loading package '{server_instance.current_package_name}' "
-        f"with {len(server_instance.enabled_tool_names)} tools."
+        f"Serving package '{controller.current_package_name}' with "
+        f"{len(controller.served_tool_names)} tools."
     )
 
-    # Register enabled tools
-    for tool_name, definition in server_instance.tool_definitions.items():
-        if tool_name not in server_instance.enabled_tool_names:
-            continue
-
-        impl_func, params_model, _, description, _ = definition
-        wrapper = create_tool_wrapper(
-            tool_name=tool_name,
-            impl_func=impl_func,
-            params_model=params_model,
-            description=description,
-            server_instance=server_instance,
-        )
-        mcp.add_tool(wrapper, name=tool_name, description=description)
-        logger.debug(f"Registered tool: {tool_name}")
-
-    # Register introspection tool if not in 'none' package
-    if server_instance.current_package_name != "none":
-        list_pkg_wrapper = create_list_tool_packages_wrapper(server_instance)
-        mcp.add_tool(
-            list_pkg_wrapper,
-            name="list_tool_packages",
-            description="Lists available tool packages and the currently loaded one.",
-        )
-        logger.debug("Registered tool: list_tool_packages")
-
-    total_tools = len(server_instance.enabled_tool_names)
-    if server_instance.current_package_name != "none":
-        total_tools += 1  # list_tool_packages
-    logger.info(f"FastMCP server built with {total_tools} tools.")
-    return mcp
+    return controller.mcp_server.streamable_http_app(
+        streamable_http_path=os.getenv("MCP_HTTP_PATH", "/mcp"),
+        host=host,
+        transport_security=_transport_security(host),
+        debug=debug,
+    )
 
 
 def main() -> None:
-    """Main entrypoint for the Alpic-ready ServiceNow MCP server."""
+    """Main entrypoint for the HTTP-served ServiceNow MCP server."""
     load_dotenv()
 
-    if os.getenv("SERVICENOW_DEBUG", "false").lower() == "true":
+    debug = os.getenv("SERVICENOW_DEBUG", "false").lower() == "true"
+    if debug:
         logging.getLogger().setLevel(logging.DEBUG)
         logger.info("Debug logging enabled.")
 
     config = create_config_from_env()
     logger.info(f"Initializing ServiceNow MCP server for instance: {config.instance_url}")
 
-    mcp = build_fastmcp_server(config)
+    # Loopback by default: this endpoint is unauthenticated, so binding every
+    # interface has to be a deliberate choice. Deployments that need external
+    # reachability set HOST explicitly (the Dockerfile sets HOST=0.0.0.0).
+    host = os.getenv("HOST", "127.0.0.1")
+    port = int(os.getenv("PORT", "3000"))
 
-    # Run with Streamable HTTP transport (Alpic-compatible)
-    logger.info("Starting Streamable HTTP server...")
-    mcp.run(transport="streamable-http")
+    app = build_http_app(config, host=host, debug=debug)
+
+    logger.info(f"Starting Streamable HTTP server on {host}:{port}...")
+    uvicorn.run(app, host=host, port=port)
 
 
 if __name__ == "__main__":

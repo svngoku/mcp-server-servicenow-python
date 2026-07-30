@@ -19,5 +19,11 @@ EXPOSE 3000
 # Set default port for Alpic compatibility
 ENV PORT=3000
 
+# Bind all interfaces so the published port is reachable from outside the container.
+# main.py defaults to loopback because the MCP endpoint is unauthenticated; this is
+# the deliberate opt-in. Restrict access at the network boundary, and set
+# MCP_ALLOWED_HOSTS / MCP_ALLOWED_ORIGINS to enable Host/Origin validation.
+ENV HOST=0.0.0.0
+
 # Command to run the application with Streamable HTTP transport
 CMD ["uv", "run", "main.py"]

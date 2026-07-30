@@ -102,7 +102,9 @@ def create_problem(
 
         return ProblemResponse(
             success=True,
-            message="Problem created successfully. The sys_id of the problem is: " + result.get("sys_id"),
+            # The sys_id is carried by problem_id below; concatenating it into the
+            # message duplicated it and raised TypeError when ServiceNow omitted it.
+            message="Problem created successfully",
             problem_id=result.get("sys_id"),
             problem_number=result.get("number"),
         )

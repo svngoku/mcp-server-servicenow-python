@@ -7,7 +7,6 @@ import unittest
 from unittest.mock import Mock, patch
 
 import requests
-import os
 
 from servicenow_mcp.auth.auth_manager import AuthManager
 from servicenow_mcp.tools.request_tools import (
@@ -16,10 +15,9 @@ from servicenow_mcp.tools.request_tools import (
     RequestAndCatalogItemResponse,
     create_item_request,
     list_item_requests,
-    _resolve_user_id,
-    _resolve_catalog_item_id,
 )
-from servicenow_mcp.utils.config import ServerConfig
+from servicenow_mcp.utils.config import AuthConfig, AuthType, BasicAuthConfig, ServerConfig
+from servicenow_mcp.utils.resolvers import resolve_catalog_item_id, resolve_user_id
 
 
 class TestRequestTools(unittest.TestCase):
@@ -27,19 +25,21 @@ class TestRequestTools(unittest.TestCase):
 
     def setUp(self):
         """Set up test fixtures."""
-        instance_url = os.environ.get("SNOW_INSTANCE_URL")
-        api_url = f"{instance_url}/api/now"
         self.config = ServerConfig(
-            instance_url=instance_url,
-            api_url=api_url,
-            auth={"type": "basic", "username": os.environ.get("SNOW_INSTANCE_UNAME"), "password": os.environ.get("SNOW_INSTANCE_PWD")},
+            instance_url="https://test.service-now.com",
+            auth=AuthConfig(
+                type=AuthType.BASIC,
+                basic=BasicAuthConfig(
+                    username="test_user", password="test_password"
+                ),
+            ),
             timeout=30,
         )
         self.auth_manager = Mock(spec=AuthManager)
         self.auth_manager.get_headers.return_value = {"Authorization": "Basic test"}
 
-    @patch("servicenow_mcp.tools.request_tools._resolve_user_id")
-    @patch("servicenow_mcp.tools.request_tools._resolve_catalog_item_id")
+    @patch("servicenow_mcp.tools.request_tools.resolve_user_id")
+    @patch("servicenow_mcp.tools.request_tools.resolve_catalog_item_id")
     @patch("servicenow_mcp.tools.request_tools.requests.post")
     def test_create_item_request_success(self, mock_post, mock_resolve_item, mock_resolve_user):
         """Test successful item request creation."""
@@ -93,8 +93,8 @@ class TestRequestTools(unittest.TestCase):
         }
         self.assertEqual(call_args[1]["json"], expected_data)
 
-    @patch("servicenow_mcp.tools.request_tools._resolve_user_id")
-    @patch("servicenow_mcp.tools.request_tools._resolve_catalog_item_id")
+    @patch("servicenow_mcp.tools.request_tools.resolve_user_id")
+    @patch("servicenow_mcp.tools.request_tools.resolve_catalog_item_id")
     @patch("servicenow_mcp.tools.request_tools.requests.post")
     def test_create_item_request_catalog_item_not_found(self, mock_post, mock_resolve_item, mock_resolve_user):
         """Test item request creation when catalog item is not found."""
@@ -125,7 +125,7 @@ class TestRequestTools(unittest.TestCase):
         }
         mock_get.return_value = mock_response
 
-        result = _resolve_user_id(self.config, self.auth_manager, "john.doe")
+        result = resolve_user_id(self.config, self.auth_manager, "john.doe")
 
         self.assertEqual(result, "user_sys_id")
         # Verify it tried username first
@@ -148,7 +148,7 @@ class TestRequestTools(unittest.TestCase):
         
         mock_get.side_effect = [mock_response_empty, mock_response_success]
 
-        result = _resolve_user_id(self.config, self.auth_manager, "john.doe@company.com")
+        result = resolve_user_id(self.config, self.auth_manager, "john.doe@company.com")
 
         self.assertEqual(result, "user_sys_id")
         # Verify it made two calls
@@ -157,7 +157,7 @@ class TestRequestTools(unittest.TestCase):
     def test_resolve_user_id_sys_id_passthrough(self):
         """Test user ID resolution passes through sys_id unchanged."""
         sys_id = "a1b2c3d4e5f67890123456789012345a"
-        result = _resolve_user_id(self.config, self.auth_manager, sys_id)
+        result = resolve_user_id(self.config, self.auth_manager, sys_id)
         self.assertEqual(result, sys_id)
 
     @patch("servicenow_mcp.tools.request_tools.requests.get")
@@ -170,7 +170,7 @@ class TestRequestTools(unittest.TestCase):
         }
         mock_get.return_value = mock_response
 
-        result = _resolve_catalog_item_id(self.config, self.auth_manager, "Apple Watch")
+        result = resolve_catalog_item_id(self.config, self.auth_manager, "Apple Watch")
 
         self.assertEqual(result, "catalog_item_sys_id")
         call_args = mock_get.call_args
@@ -179,7 +179,7 @@ class TestRequestTools(unittest.TestCase):
     def test_resolve_catalog_item_id_sys_id_passthrough(self):
         """Test catalog item ID resolution passes through sys_id unchanged."""
         sys_id = "a1b2c3d4e5f67890123456789012345a"
-        result = _resolve_catalog_item_id(self.config, self.auth_manager, sys_id)
+        result = resolve_catalog_item_id(self.config, self.auth_manager, sys_id)
         self.assertEqual(result, sys_id)
 
     @patch("servicenow_mcp.tools.request_tools.requests.get")

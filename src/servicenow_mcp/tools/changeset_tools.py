@@ -143,20 +143,15 @@ def _get_instance_url(auth_manager: AuthManager, server_config: ServerConfig) ->
     Returns:
         The instance URL or None if not found.
     """
-    # Try to get instance_url from server_config
-    if hasattr(server_config, 'instance_url'):
-        return server_config.instance_url
-    
-    # Try to get instance_url from auth_manager
-    if hasattr(auth_manager, 'instance_url'):
-        return auth_manager.instance_url
-    
-    # If neither has instance_url, check if auth_manager is actually a ServerConfig
-    # and server_config is actually an AuthManager (parameters swapped)
-    if hasattr(server_config, 'get_headers') and not hasattr(auth_manager, 'get_headers'):
-        if hasattr(auth_manager, 'instance_url'):
-            return auth_manager.instance_url
-    
+    # Take the first argument that carries a non-empty instance_url. Presence alone is
+    # not enough: AuthManager defines instance_url with a default of None, so a
+    # hasattr-only check returns None instead of falling through to the object that
+    # actually has the URL (which happens whenever the two arguments are swapped).
+    for candidate in (server_config, auth_manager):
+        instance_url = getattr(candidate, 'instance_url', None)
+        if instance_url:
+            return instance_url
+
     logger.error("Cannot find instance_url in either auth_manager or server_config")
     return None
 

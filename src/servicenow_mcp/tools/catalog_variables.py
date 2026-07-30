@@ -8,7 +8,7 @@ import logging
 from typing import Any, Dict, List, Optional
 
 import requests
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
 
 from servicenow_mcp.auth.auth_manager import AuthManager
 from servicenow_mcp.utils.config import ServerConfig
@@ -76,6 +76,31 @@ class UpdateCatalogItemVariableParams(BaseModel):
     max_length: Optional[int] = Field(None, description="Maximum length for string fields")
     min: Optional[int] = Field(None, description="Minimum value for numeric fields")
     max: Optional[int] = Field(None, description="Maximum value for numeric fields")
+
+
+class DeleteCatalogItemVariableParams(BaseModel):
+    """Parameters for deleting a catalog item variable."""
+
+    variable_id: str = Field(
+        ...,
+        description="The sys_id (32 hex characters) of the catalog item variable to delete",
+    )
+
+    @field_validator("variable_id")
+    @classmethod
+    def _validate_sys_id(cls, value: str) -> str:
+        """Require a literal ServiceNow sys_id.
+
+        This value is interpolated into the path of an authenticated DELETE request, so
+        anything other than a bare sys_id (path separators, query delimiters, an empty
+        string) could address a record or endpoint the caller did not name.
+        """
+        candidate = value.strip()
+        if len(candidate) != 32 or not all(c in "0123456789abcdefABCDEF" for c in candidate):
+            raise ValueError(
+                "variable_id must be a ServiceNow sys_id: exactly 32 hexadecimal characters"
+            )
+        return candidate
 
 
 def create_catalog_item_variable(
@@ -287,3 +312,32 @@ def update_catalog_item_variable(
             success=False,
             message=f"Failed to update catalog item variable: {str(e)}",
         ) 
+
+
+def delete_catalog_item_variable(
+    config: ServerConfig,
+    auth_manager: AuthManager,
+    params: DeleteCatalogItemVariableParams,
+) -> Dict[str, Any]:
+    """Delete an existing variable (form field) from a catalog item."""
+    api_url = f"{config.instance_url}/api/now/table/item_option_new/{params.variable_id}"
+
+    try:
+        response = requests.delete(
+            api_url,
+            headers=auth_manager.get_headers(),
+            timeout=config.timeout,
+        )
+        response.raise_for_status()
+
+        return {
+            "success": True,
+            "message": "Catalog item variable deleted successfully",
+        }
+
+    except requests.RequestException as e:
+        logger.error(f"Failed to delete catalog item variable: {e}")
+        return {
+            "success": False,
+            "message": f"Failed to delete catalog item variable: {str(e)}",
+        }
