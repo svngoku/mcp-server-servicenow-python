@@ -42,12 +42,12 @@ catalog_builder:
   - list_catalog_item_variables
   - update_catalog_item_variable
   - delete_catalog_item_variable
-  - create_catalog_variable_choice
+  # - create_catalog_variable_choice   # NOT IMPLEMENTED - no such tool in servicenow_mcp.tools
   # Basic Scripting (UI Policy & User Criteria)
-  - create_ui_policy
-  - create_ui_policy_action
-  - create_user_criteria
-  - create_user_criteria_condition
+  # - create_ui_policy   # NOT IMPLEMENTED - no such tool in servicenow_mcp.tools
+  # - create_ui_policy_action   # NOT IMPLEMENTED - no such tool in servicenow_mcp.tools
+  # - create_user_criteria   # NOT IMPLEMENTED - no such tool in servicenow_mcp.tools
+  # - create_user_criteria_condition   # NOT IMPLEMENTED - no such tool in servicenow_mcp.tools
   # Optimization
   - get_optimization_recommendations
 
@@ -84,7 +84,7 @@ platform_developer:
   - create_script_include
   - update_script_include
   - delete_script_include
-  - execute_script_include
+  # - execute_script_include   # NOT IMPLEMENTED - no such tool in servicenow_mcp.tools
   # Workflows
   - list_workflows
   - get_workflow_details
@@ -101,8 +101,8 @@ platform_developer:
   - reorder_workflow_activities
   - get_workflow_activities
   # General UI Policies
-  - create_ui_policy
-  - create_ui_policy_action
+  # - create_ui_policy   # NOT IMPLEMENTED - no such tool in servicenow_mcp.tools
+  # - create_ui_policy_action   # NOT IMPLEMENTED - no such tool in servicenow_mcp.tools
   # Changesets
   - list_changesets
   - get_changeset_details
@@ -137,10 +137,10 @@ agile_management:
   - create_currency_instance
   - update_asset
   - get_assets
-  - list_assets
+  # - list_assets   # SUPERSEDED by get_assets (unified get/list/search)
   - delete_asset
   - transfer_asset
-  - search_assets_by_name
+  # - search_assets_by_name   # SUPERSEDED by get_assets (unified get/list/search)
   - list_hardware_assets
 
 system_administrator:
@@ -160,14 +160,14 @@ system_administrator:
   - create_asset
   - update_asset
   - get_assets
-  - list_assets
+  # - list_assets   # SUPERSEDED by get_assets (unified get/list/search)
   - delete_asset
   - transfer_asset
-  - search_assets_by_name
+  # - search_assets_by_name   # SUPERSEDED by get_assets (unified get/list/search)
   - list_hardware_assets
   # System Logs
-  - list_syslog_entries
-  - get_syslog_entry
+  # - list_syslog_entries   # NOT IMPLEMENTED - no such tool in servicenow_mcp.tools
+  # - get_syslog_entry   # NOT IMPLEMENTED - no such tool in servicenow_mcp.tools
 
 schema_manager:
   # Schema Management
@@ -247,7 +247,6 @@ full:
   - list_catalog_items
   - create_catalog_item
   - get_catalog_item
-  - create_catalog_item
   - update_catalog_item
   - order_catalog_item
   # Catalog (Categories)
@@ -263,7 +262,7 @@ full:
   - list_catalog_item_variables
   - update_catalog_item_variable
   - delete_catalog_item_variable
-  - create_catalog_variable_choice
+  # - create_catalog_variable_choice   # NOT IMPLEMENTED - no such tool in servicenow_mcp.tools
   # Change Management
   - create_change_request
   - change_request_item_priority
@@ -302,7 +301,7 @@ full:
   - create_script_include
   - update_script_include
   - delete_script_include
-  - execute_script_include
+  # - execute_script_include   # NOT IMPLEMENTED - no such tool in servicenow_mcp.tools
   # Knowledge Base
   - create_knowledge_base
   - list_knowledge_bases
@@ -329,14 +328,14 @@ full:
   - update_group_clearance
   - update_user_clearance
   # Syslog
-  - list_syslog_entries
-  - get_syslog_entry
+  # - list_syslog_entries   # NOT IMPLEMENTED - no such tool in servicenow_mcp.tools
+  # - get_syslog_entry   # NOT IMPLEMENTED - no such tool in servicenow_mcp.tools
   # Catalog Criteria
-  - create_user_criteria
-  - create_user_criteria_condition
+  # - create_user_criteria   # NOT IMPLEMENTED - no such tool in servicenow_mcp.tools
+  # - create_user_criteria_condition   # NOT IMPLEMENTED - no such tool in servicenow_mcp.tools
   # UI Policy
-  - create_ui_policy
-  - create_ui_policy_action
+  # - create_ui_policy   # NOT IMPLEMENTED - no such tool in servicenow_mcp.tools
+  # - create_ui_policy_action   # NOT IMPLEMENTED - no such tool in servicenow_mcp.tools
   # # Story Management
   # - create_story
   # - update_story
@@ -361,10 +360,10 @@ full:
   - create_currency_instance
   - update_asset
   - get_assets
-  - list_assets
+  # - list_assets   # SUPERSEDED by get_assets (unified get/list/search)
   - delete_asset
   - transfer_asset
-  - search_assets_by_name
+  # - search_assets_by_name   # SUPERSEDED by get_assets (unified get/list/search)
   - list_hardware_assets
   - create_hardware_asset
   - update_hardware_asset

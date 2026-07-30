@@ -25,15 +25,19 @@ The server supports multiple transport modes:
 
 ## Features
 
+- Implements MCP protocol revision **`2026-07-28`** (stateless core, `server/discover`,
+  cacheable tool listings) while still serving older clients on the same endpoint
 - Connect to ServiceNow instances using various authentication methods (Basic, OAuth, API Key)
 - Query ServiceNow records and tables
 - Create, update, and delete ServiceNow records
-- Execute ServiceNow scripts and workflows
-- Access and query the ServiceNow Service Catalog
-- Analyze and optimize the ServiceNow Service Catalog
+- Manage workflows and script includes
+- Access, query, analyze, and optimize the ServiceNow Service Catalog
 - Comprehensive asset management (create, update, transfer, delete assets)
+- Agile management: stories, epics, scrum tasks, and projects
+- Generic CRUD against any table, including custom (`u_*`) and scoped (`x_*`) tables
+- Selectable tool packages to keep the advertised tool list small for model tool-selection
 - Debug mode for troubleshooting
-- Support for both stdio and Server-Sent Events (SSE) communication
+- Streamable HTTP and stdio transports (plus deprecated SSE for legacy clients)
 
 ## Installation
 
@@ -103,11 +107,45 @@ The server exposes the MCP endpoint at:
 | `SERVICENOW_API_KEY` | Yes*** | API key for api_key auth |
 | `SERVICENOW_DEBUG` | No | Enable debug logging (`true`/`false`) |
 | `MCP_TOOL_PACKAGE` | No | Tool package to load (default: `full`) |
+| `HOST` | No | Address the HTTP server binds (default: `0.0.0.0`) |
 | `PORT` | No | HTTP server port (default: `3000`) |
+| `MCP_HTTP_PATH` | No | Path the MCP endpoint is served on (default: `/mcp`) |
 
 \* Required for basic auth. \*\* Required for OAuth. \*\*\* Required for API key auth.
 
 > **Note for Alpic Deployment:** These environment variables are configured as **server-side deployment settings** in your Alpic project (Dashboard → Environments → Environment Variables). They are not provided by individual MCP clients connecting to your server. Each Alpic environment can point to a different ServiceNow instance, making it easy to maintain separate dev/staging/prod deployments. For shared team use, configure the credentials once per environment and share the deployment URL with your team.
+
+## MCP protocol support
+
+This server targets MCP protocol revision **`2026-07-28`** (MCP Python SDK v2). That
+revision makes the protocol core stateless, which changes how the server deploys:
+
+- **No `initialize` handshake and no `Mcp-Session-Id`.** Each request is self-contained,
+  carrying its protocol version and client capabilities in `_meta`. Any instance can
+  serve any request, so no sticky routing or shared session store is needed — a plain
+  round-robin load balancer is enough.
+- **`server/discover`** lets a client fetch supported versions, capabilities, and server
+  identity up front, replacing the handshake.
+- **Header-based routing.** Streamable HTTP requests carry `Mcp-Method` and `Mcp-Name`,
+  so gateways and rate limiters can route without parsing the body. Requests whose
+  headers disagree with the body are rejected with JSON-RPC `-32020`.
+- **Cacheable listings.** `tools/list` and `server/discover` return `ttlMs: 60000` and
+  `cacheScope: "public"`, so clients and shared intermediaries can cache them. The tool
+  list is stable and name-sorted.
+
+The SDK also still serves pre-2026 clients on the same endpoint, so older clients keep
+working without a separate deployment.
+
+### Streamable HTTP Mode (recommended)
+
+This is the transport to use for remote/hosted deployments:
+
+```
+uv run main.py
+```
+
+It serves `POST /mcp` on `0.0.0.0:3000` by default; override with `HOST`, `PORT`, and
+`MCP_HTTP_PATH`. This is also what the Docker image runs.
 
 ### Standard (stdio) Mode
 
@@ -116,8 +154,7 @@ To start the MCP server:
 ```
 python -m servicenow_mcp.cli
 #or
-uv run servicenow-mcp-sse --host=127.0.0.1 --port=8000
-
+uv run servicenow-mcp
 ```
 
 Or with environment variables:
@@ -126,7 +163,13 @@ Or with environment variables:
 SERVICENOW_INSTANCE_URL=https://your-instance.service-now.com SERVICENOW_USERNAME=your-username SERVICENOW_PASSWORD=your-password SERVICENOW_AUTH_TYPE=basic python -m servicenow_mcp.cli
 ```
 
-### Server-Sent Events (SSE) Mode
+### Server-Sent Events (SSE) Mode — deprecated
+
+> **Deprecated.** HTTP+SSE has been deprecated since protocol revision `2025-03-26` and
+> is formally in the *Deprecated* state under the MCP feature lifecycle policy introduced
+> in `2026-07-28`. It cannot carry the stateless core, so clients connecting here
+> negotiate an older protocol revision. It is retained only so existing deployments keep
+> working — use Streamable HTTP (`uv run main.py`) for anything new.
 
 The ServiceNow MCP server can also run as a web server using Server-Sent Events (SSE) for communication, which allows for more flexible integration options.
 
@@ -205,17 +248,29 @@ To manage the number of tools exposed to the language model (especially in envir
 
 ### Available Packages (Default)
 
-The default `config/tool_packages.yaml` includes the following role-based packages:
+The default `config/tool_packages.yaml` defines these role-based packages. Counts are the
+number of tools each one actually serves over `tools/list`, including `list_tool_packages`:
 
--   `service_desk`: Tools for incident handling and basic user/knowledge lookup.
--   `catalog_builder`: Tools for creating and managing service catalog items, categories, variables, and related scripting (UI Policies, User Criteria).
--   `change_coordinator`: Tools for managing the change request lifecycle, including tasks and approvals.
--   `knowledge_author`: Tools for creating and managing knowledge bases, categories, and articles.
--   `platform_developer`: Tools for server-side scripting (Script Includes), workflow development, and deployment (Changesets).
--   `system_administrator`: Tools for user/group management and viewing system logs.
--   `agile_management`: Tools for managing user stories, epics, scrum tasks, and projects.
--   `full`: Includes all available tools (default).
--   `none`: Includes no tools (except `list_tool_packages`).
+| Package | Tools | Purpose |
+|---------|------:|---------|
+| `service_desk` | 12 | Incident handling plus basic user and knowledge lookup |
+| `catalog_builder` | 15 | Creating and managing catalog items, categories, and variables |
+| `change_coordinator` | 9 | Change request lifecycle, tasks, and approvals |
+| `knowledge_author` | 10 | Knowledge bases, categories, and articles |
+| `platform_developer` | 26 | Script includes, workflow development, changesets |
+| `agile_management` | 23 | Stories, epics, scrum tasks, and projects |
+| `system_administrator` | 17 | User and group management |
+| `schema_manager` | 8 | Table schema inspection |
+| `custom_tables` | 9 | Generic CRUD against any table |
+| `get_request_tools` | 39 | Request, catalog, and expense oriented subset |
+| `full` | 107 | Everything except the agile suite (default) |
+| `none` | 0 | No tools except `list_tool_packages` |
+
+Note that `full` does **not** include the agile tools (stories, epics, scrum tasks,
+projects). They are implemented and fully supported, but kept out of the default package
+so the default tool list stays manageable for model tool-selection. Set
+`MCP_TOOL_PACKAGE=agile_management` to use them.
+
 
 ### Introspection Tool
 
@@ -223,149 +278,219 @@ The default `config/tool_packages.yaml` includes the following role-based packag
 
 ## Available Tools
 
-**Note:** The availability of the following tools depends on the loaded tool package (see Tool Packaging section above). By default (`full` package), all tools are available.
+The server implements **122 tools** in total: 121 ServiceNow tools plus the
+`list_tool_packages` introspection tool. How many are advertised over `tools/list` depends
+on the loaded tool package (see Tool Packaging above) — the default `full` package serves
+**107** of them.
 
-#### Incident Management Tools
+Tools marked :package: are **not** in the `full` package and require selecting the package
+named in their section heading via `MCP_TOOL_PACKAGE`.
 
-1. **create_incident** - Create a new incident in ServiceNow
-2. **update_incident** - Update an existing incident in ServiceNow
-3. **add_comment** - Add a comment to an incident in ServiceNow
-4. **resolve_incident** - Resolve an incident in ServiceNow
-5. **list_incidents** - List incidents from ServiceNow
+#### Incident Management
 
-#### Service Catalog Tools
+1. **add_comment** - Add a comment to an incident in ServiceNow
+2. **create_incident** - Create a new incident in ServiceNow
+3. **get_incident_by_number** - Fetch a single incident from ServiceNow by its number
+4. **list_incidents** - List incidents from ServiceNow
+5. **resolve_incident** - Resolve an incident in ServiceNow
+6. **update_incident** - Update an existing incident in ServiceNow
 
-1. **list_catalog_items** - List service catalog items from ServiceNow
-2. **get_catalog_item** - Get a specific service catalog item from ServiceNow
-3. **list_catalog_categories** - List service catalog categories from ServiceNow
-4. **create_catalog_category** - Create a new service catalog category in ServiceNow
-5. **update_catalog_category** - Update an existing service catalog category in ServiceNow
-6. **move_catalog_items** - Move catalog items between categories in ServiceNow
-7. **create_catalog_item_variable** - Create a new variable (form field) for a catalog item
-8. **list_catalog_item_variables** - List all variables for a catalog item
-9. **update_catalog_item_variable** - Update an existing variable for a catalog item
-10. **list_catalogs** - List service catalogs from ServiceNow
+#### Service Catalog
 
-#### Catalog Optimization Tools
+1. **create_catalog_category** - Create a new service catalog category.
+2. **create_catalog_item** - Create a new service catalog item.
+3. **delete_catalog_category** - Delete an existing service catalog category.
+4. **get_catalog_item** - Get a specific service catalog item.
+5. **list_catalog_categories** - List service catalog categories.
+6. **list_catalog_items** - List service catalog items.
+7. **list_catalogs** - List service catalogs from ServiceNow
+8. **move_catalog_items** - Move catalog items to a different category.
+9. **order_catalog_item** - Order a catalog item
+10. **update_catalog_category** - Update an existing service catalog category.
 
-1. **get_optimization_recommendations** - Get recommendations for optimizing the service catalog
-2. **update_catalog_item** - Update a service catalog item
+#### Catalog Item Variables
 
-#### Change Management Tools
+1. **create_catalog_item_variable** - Create a new catalog item variable
+2. **delete_catalog_item_variable** - Delete a variable (form field) from a service catalog item
+3. **list_catalog_item_variables** - List catalog item variables
+4. **update_catalog_item_variable** - Update a catalog item variable
 
-1. **create_change_request** - Create a new change request in ServiceNow
-2. **update_change_request** - Update an existing change request
-3. **list_change_requests** - List change requests with filtering options
+#### Catalog Optimization
+
+1. **get_optimization_recommendations** - Get optimization recommendations for the service catalog.
+2. **update_catalog_item** - Update a service catalog item.
+
+#### Change Management
+
+1. **add_change_task** - Add a task to a change request
+2. **approve_change** - Approve a change request
+3. **create_change_request** - Create a new change request in ServiceNow
 4. **get_change_request_details** - Get detailed information about a specific change request
-5. **add_change_task** - Add a task to a change request
-6. **submit_change_for_approval** - Submit a change request for approval
-7. **approve_change** - Approve a change request
-8. **reject_change** - Reject a change request
+5. **list_change_requests** - List change requests from ServiceNow
+6. **reject_change** - Reject a change request
+7. **submit_change_for_approval** - Submit a change request for approval
+8. **update_change_request** - Update an existing change request in ServiceNow
 
-#### Agile Management Tools
+#### Agile — Story Management :package: `agile_management`
 
-##### Story Management
-1. **create_story** - Create a new user story in ServiceNow
-2. **update_story** - Update an existing user story in ServiceNow
-3. **list_stories** - List user stories with filtering options
-4. **create_story_dependency** - Create a dependency between two stories
-5. **delete_story_dependency** - Delete a dependency between stories
+1. **create_story** :package: - Create a new story in ServiceNow
+2. **create_story_dependency** :package: - Create a dependency between two stories in ServiceNow
+3. **delete_story_dependency** :package: - Delete a story dependency in ServiceNow
+4. **list_stories** :package: - List stories from ServiceNow
+5. **list_story_dependencies** :package: - List story dependencies from ServiceNow
+6. **update_story** :package: - Update an existing story in ServiceNow
 
-##### Epic Management
-1. **create_epic** - Create a new epic in ServiceNow
-2. **update_epic** - Update an existing epic in ServiceNow
-3. **list_epics** - List epics from ServiceNow with filtering options
+#### Agile — Epic Management :package: `agile_management`
 
-##### Scrum Task Management
-1. **create_scrum_task** - Create a new scrum task in ServiceNow
-2. **update_scrum_task** - Update an existing scrum task in ServiceNow
-3. **list_scrum_tasks** - List scrum tasks from ServiceNow with filtering options
+1. **create_epic** :package: - Create a new epic in ServiceNow
+2. **list_epics** :package: - List epics from ServiceNow
+3. **update_epic** :package: - Update an existing epic in ServiceNow
 
-##### Project Management
-1. **create_project** - Create a new project in ServiceNow
-2. **update_project** - Update an existing project in ServiceNow
-3. **list_projects** - List projects from ServiceNow with filtering options
+#### Agile — Scrum Task Management :package: `agile_management`
 
-#### Asset Management Tools
+1. **create_scrum_task** :package: - Create a new scrum task in ServiceNow
+2. **list_scrum_tasks** :package: - List scrum tasks from ServiceNow
+3. **update_scrum_task** :package: - Update an existing scrum task in ServiceNow
 
-1. **create_asset** - Create a new asset in ServiceNow with detailed attributes
-2. **update_asset** - Update an existing asset's information
-3. **get_asset** - Retrieve a specific asset by ID, tag, or serial number
-4. **list_assets** - List assets with flexible filtering and pagination
-5. **search_assets_by_name** - Search for assets by display name using LIKE matching
-6. **delete_asset** - Delete an asset from ServiceNow
-7. **transfer_asset** - Transfer an asset to a different user with audit trail
-8. **list_hardware_assets** - List hardware assets from alm_hardware table with flexible filtering and pagination
+#### Agile — Project Management :package: `agile_management`
 
-#### Problem Tools 
+1. **create_project** :package: - Create a new project in ServiceNow
+2. **list_projects** :package: - List projects from ServiceNow
+3. **update_project** :package: - Update an existing project in ServiceNow
+
+#### Asset Management
+
+1. **create_asset** - Create a new asset in ServiceNow
+2. **create_currency_instance** - Create a new currency instance in ServiceNow
+3. **create_hardware_asset** - Create a new hardware asset in ServiceNow
+4. **delete_asset** - Delete an asset from ServiceNow
+5. **get_assets** - Get, list, or search for assets in ServiceNow. Supports single asset lookup by ID/tag/serial, filtering by user/location, and searching by name or general query.
+6. **list_hardware_assets** - List hardware assets from ServiceNow
+7. **transfer_asset** - Transfer an asset to a different user in ServiceNow
+8. **update_asset** - Update an existing asset in ServiceNow
+9. **update_hardware_asset** - Update an existing hardware asset in ServiceNow
+
+#### Problem Management
+
 1. **create_problem** - Create a new problem in ServiceNow
 
-#### Custom / Generic Table Tools
+#### Custom / Generic Table
 
-**Dynamic:** pass any `table_name` at runtime (any `x_*` scoped, `u_*` custom, or OOB). Not hardcoded to a single table. See [docs/custom_tables.md](docs/custom_tables.md).
+1. **create_table_record** - DYNAMIC: create a record in any table_name passed at runtime.
+2. **delete_table_record** - DYNAMIC: delete a record from any table_name passed at runtime.
+3. **get_table_record** - DYNAMIC: get one record by sys_id from any table_name passed at runtime.
+4. **list_custom_tables** - Discover custom/scoped tables dynamically (x_* and u_*) from sys_db_object. Pass any returned name into the CRUD tools.
+5. **list_table_records** - DYNAMIC: list/query records from any table by passing table_name at runtime (any x_* scoped, u_* custom, or OOB table).
+6. **update_table_record** - DYNAMIC: update a record in any table_name passed at runtime.
 
-1. **list_custom_tables** - Discover custom/scoped tables (`x_*` / `u_*`) from the instance
-2. **list_table_records** - List or query records from any table
-3. **get_table_record** - Get a single record by sys_id from any table
-4. **create_table_record** - Create a record in any table
-5. **update_table_record** - Update a record in any table
-6. **delete_table_record** - Delete a record from any table
-7. **get_table_schema** - Get column schema for one or more tables
-8. **search_any_table** - Lightweight table search (also available under report tools)
+#### Workflow Management
 
-#### Workflow Management Tools
-
-1. **list_workflows** - List workflows from ServiceNow
-2. **get_workflow** - Get a specific workflow from ServiceNow
+1. **activate_workflow** - Activate a workflow in ServiceNow
+2. **add_workflow_activity** - Add a new activity to a workflow in ServiceNow
 3. **create_workflow** - Create a new workflow in ServiceNow
-4. **update_workflow** - Update an existing workflow in ServiceNow
-5. **delete_workflow** - Delete a workflow from ServiceNow
+4. **deactivate_workflow** - Deactivate a workflow in ServiceNow
+5. **delete_workflow** - Delete a workflow
+6. **delete_workflow_activity** - Delete an activity from a workflow
+7. **get_workflow_activities** - Get activities for a specific workflow
+8. **get_workflow_details** - Get detailed information about a specific workflow
+9. **list_workflow_versions** - List workflow versions from ServiceNow
+10. **list_workflows** - List workflows from ServiceNow
+11. **reorder_workflow_activities** - Reorder activities in a workflow
+12. **update_workflow** - Update an existing workflow in ServiceNow
+13. **update_workflow_activity** - Update an existing activity in a workflow
 
-#### Script Include Management Tools
+#### Script Include Management
 
-1. **list_script_includes** - List script includes from ServiceNow
-2. **get_script_include** - Get a specific script include from ServiceNow
-3. **create_script_include** - Create a new script include in ServiceNow
-4. **update_script_include** - Update an existing script include in ServiceNow
-5. **delete_script_include** - Delete a script include from ServiceNow
+1. **create_script_include** - Create a new script include in ServiceNow
+2. **delete_script_include** - Delete a script include in ServiceNow
+3. **get_script_include** - Get a specific script include from ServiceNow
+4. **list_script_includes** - List script includes from ServiceNow
+5. **update_script_include** - Update an existing script include in ServiceNow
 
-#### Changeset Management Tools
+#### Changeset Management
 
-1. **list_changesets** - List changesets from ServiceNow with filtering options
-2. **get_changeset_details** - Get detailed information about a specific changeset
+1. **add_file_to_changeset** - Add a file to a changeset in ServiceNow
+2. **commit_changeset** - Commit a changeset in ServiceNow
 3. **create_changeset** - Create a new changeset in ServiceNow
-4. **update_changeset** - Update an existing changeset
-5. **commit_changeset** - Commit a changeset
-6. **publish_changeset** - Publish a changeset
-7. **add_file_to_changeset** - Add a file to a changeset
+4. **get_changeset_details** - Get detailed information about a specific changeset
+5. **list_changesets** - List changesets from ServiceNow
+6. **publish_changeset** - Publish a changeset in ServiceNow
+7. **update_changeset** - Update an existing changeset in ServiceNow
 
-#### Knowledge Base Management Tools
+#### Knowledge Base Management
 
-1. **create_knowledge_base** - Create a new knowledge base in ServiceNow
-2. **list_knowledge_bases** - List knowledge bases with filtering options
-3. **create_category** - Create a new category in a knowledge base
-4. **create_article** - Create a new knowledge article in ServiceNow
-5. **update_article** - Update an existing knowledge article in ServiceNow
-6. **publish_article** - Publish a knowledge article in ServiceNow
-7. **list_articles** - List knowledge articles with filtering options
-8. **get_article** - Get a specific knowledge article by ID
+1. **create_article** - Create a new knowledge article
+2. **create_category** - Create a new category in a knowledge base
+3. **create_knowledge_base** - Create a new knowledge base in ServiceNow
+4. **get_article** - Get a specific knowledge article by ID
+5. **list_articles** - List knowledge articles
+6. **list_categories** - List categories in a knowledge base
+7. **list_knowledge_bases** - List knowledge bases from ServiceNow
+8. **publish_article** - Publish a knowledge article
+9. **update_article** - Update an existing knowledge article
 
-#### User Management Tools
+#### User & Group Management
 
-1. **create_user** - Create a new user in ServiceNow
-2. **update_user** - Update an existing user in ServiceNow
-3. **get_user** - Get a specific user by ID, username, or email
-4. **list_users** - List users with filtering options
-5. **create_group** - Create a new group in ServiceNow
-6. **update_group** - Update an existing group in ServiceNow
-7. **add_group_members** - Add members to a group in ServiceNow
-8. **remove_group_members** - Remove members from a group in ServiceNow
-9. **list_groups** - List groups with filtering options
+1. **add_group_members** - Add members to an existing group in ServiceNow
+2. **create_group** - Create a new group in ServiceNow
+3. **create_user** - Create a new user in ServiceNow
+4. **get_user** - Get a specific user in ServiceNow
+5. **list_group_members** - List members of an existing group in ServiceNow
+6. **list_groups** - List groups from ServiceNow with optional filtering
+7. **list_groups_clearance** - List clearance level for groups in ServiceNow
+8. **list_users** - List users in ServiceNow
+9. **list_users_clearance** - List clearance level for users in ServiceNow
+10. **remove_group_members** - Remove members from an existing group in ServiceNow
+11. **update_group** - Update an existing group in ServiceNow
+12. **update_group_clearance** - Update clearance level for a group in ServiceNow
+13. **update_user** - Update an existing user in ServiceNow
+14. **update_user_clearance** - Update clearance level for a user in ServiceNow
 
-#### UI Policy Tools
+#### Request Management
 
-1. **create_ui_policy** - Creates a ServiceNow UI Policy, typically for a Catalog Item.
-2. **create_ui_policy_action** - Creates an action associated with a UI Policy to control variable states (visibility, mandatory, etc.).
+1. **change_request_item_priority** - Change the priority of a change request item
+2. **create_item_request** - Create a new item request in ServiceNow. This is used to create a request for a specific item. You can link multiple item requests to a single request object.
+3. **list_item_requests** - List item requests from ServiceNow
+
+#### Expense Management
+
+1. **delete_expense_line** - Delete an expense line from ServiceNow
+2. **list_expense_lines** - List expense lines from ServiceNow. These hold the details of all the expenses that are made.
+
+#### Report & Dashboard
+
+1. **get_canvas** - Get the canvas page id linked to the dashboard tab.
+2. **get_dashboard_tab** - Get the dashboard tab id linked to the dashboard.
+3. **get_portal_widgets** - Get all the portal widget ids linked to the canvas page.
+4. **get_report** - Get a specific report from ServiceNow. All the ServiceNow charts are represented as reports.
+5. **get_report_ids_from_portal_widgets** - Get all the report ids linked to the portal widgets on a dashboard.
+6. **search_any_table** - Search any ServiceNow table.
+
+#### Schema Management
+
+1. **get_table_schema** - Get the schema of a ServiceNow table.
+
+#### Introspection
+
+1. **list_tool_packages** - Lists available tool packages and the currently loaded one
+
+### Known gaps
+
+These tool names appear commented out in `config/tool_packages.yaml` and are **not**
+implemented. They are kept as comments to record the intent rather than silently
+advertising tools that do not exist:
+
+- `create_ui_policy`, `create_ui_policy_action` — catalog UI policy management
+- `create_user_criteria`, `create_user_criteria_condition` — catalog user criteria
+- `create_catalog_variable_choice` — choice options for a catalog variable
+- `execute_script_include` — requires a scripted REST endpoint (see `SCRIPT_EXECUTION_API_RESOURCE_PATH`)
+- `list_syslog_entries`, `get_syslog_entry` — system log access
+
+`get_asset`, `list_assets`, and `search_assets_by_name` were consolidated into the single
+`get_assets` tool, which covers single-asset lookup, filtering, and name search.
+
+The server also does not expose MCP **resources** (`resources/list` / `resources/read`) —
+only tools. Skipped specs for a resources layer live in `tests/test_*_resources.py`.
 
 ### Using the MCP CLI
 
@@ -459,6 +584,9 @@ Below are some example natural language queries you can use with Claude to inter
 - "Update change CHG0012345, set the state to 'Implement'."
 
 #### Agile Management Examples
+
+> Requires `MCP_TOOL_PACKAGE=agile_management`; these tools are not in the default `full` package.
+
 - "Create a new user story for implementing a new reporting dashboard"
 - "Update the 'Implement a new reporting dashboard' story to set it as blocked"
 - "List all user stories assigned to the Data Analytics team"
@@ -523,11 +651,6 @@ Below are some example natural language queries you can use with Claude to inter
 - "Find all active users in the system with 'doctor' in their title"
 - "Create a user that will act as an approver for the Radiology department"
 - "List all IT support groups in the system"
-
-#### UI Policy Examples
-- "Create a UI policy for the 'Software Request' item (sys_id: abc...) named 'Show Justification' that applies when 'software_cost' is greater than 100."
-- "For the UI policy 'Show Justification' (sys_id: def...), add an action to make the 'business_justification' variable visible and mandatory."
-- "Create another action for policy 'Show Justification' to hide the 'alternative_software' variable."
 
 #### Custom Table Examples
 - "List custom and scoped tables on this instance"

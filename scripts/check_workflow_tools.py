@@ -1,7 +1,18 @@
 #!/usr/bin/env python
 """
-Test script for workflow_tools module.
-This script directly tests the workflow_tools functions with proper authentication.
+Manual diagnostic script for the workflow_tools module.
+
+Exercises the workflow tools against a LIVE ServiceNow instance using the
+SERVICENOW_INSTANCE_URL / SERVICENOW_USERNAME / SERVICENOW_PASSWORD environment
+variables, and prints what comes back. Run it by hand:
+
+    python scripts/check_workflow_tools.py
+
+This is not a unit test and makes real network calls, so it deliberately lives in
+`scripts/` and its functions are named `check_*` so pytest never collects it. It
+previously sat in `tests/` named `test_*`, where pytest collected it, hit the network,
+and reported passes despite the file containing no assertions at all. Mocked unit
+coverage for these same functions lives in `tests/test_workflow_tools.py`.
 """
 
 import os
@@ -60,7 +71,7 @@ def print_result(name, result):
     else:
         logger.info(json.dumps(result, indent=2))
 
-def test_list_workflows(auth_manager, server_config):
+def check_list_workflows(auth_manager, server_config):
     """Test the list_workflows function."""
     logger.info("Testing list_workflows...")
     
@@ -74,7 +85,7 @@ def test_list_workflows(auth_manager, server_config):
     
     return result
 
-def test_get_workflow_details(auth_manager, server_config, workflow_id):
+def check_get_workflow_details(auth_manager, server_config, workflow_id):
     """Test the get_workflow_details function."""
     logger.info(f"Testing get_workflow_details for workflow {workflow_id}...")
     
@@ -83,7 +94,7 @@ def test_get_workflow_details(auth_manager, server_config, workflow_id):
     
     return result
 
-def test_list_workflow_versions(auth_manager, server_config, workflow_id):
+def check_list_workflow_versions(auth_manager, server_config, workflow_id):
     """Test the list_workflow_versions function."""
     logger.info(f"Testing list_workflow_versions for workflow {workflow_id}...")
     
@@ -92,7 +103,7 @@ def test_list_workflow_versions(auth_manager, server_config, workflow_id):
     
     return result
 
-def test_get_workflow_activities(auth_manager, server_config, workflow_id):
+def check_get_workflow_activities(auth_manager, server_config, workflow_id):
     """Test the get_workflow_activities function."""
     logger.info(f"Testing get_workflow_activities for workflow {workflow_id}...")
     
@@ -101,7 +112,7 @@ def test_get_workflow_activities(auth_manager, server_config, workflow_id):
     
     return result
 
-def test_with_swapped_params(auth_manager, server_config):
+def check_with_swapped_params(auth_manager, server_config):
     """Test functions with swapped parameters to verify our fix works."""
     logger.info("Testing with swapped parameters...")
     
@@ -118,24 +129,24 @@ if __name__ == "__main__":
     auth_manager, server_config = setup_auth_and_config()
     
     # Test list_workflows
-    workflows_result = test_list_workflows(auth_manager, server_config)
+    workflows_result = check_list_workflows(auth_manager, server_config)
     
     # If we got any workflows, test the other functions
     if "workflows" in workflows_result and workflows_result["workflows"]:
         workflow_id = workflows_result["workflows"][0]["sys_id"]
         
         # Test get_workflow_details
-        test_get_workflow_details(auth_manager, server_config, workflow_id)
+        check_get_workflow_details(auth_manager, server_config, workflow_id)
         
         # Test list_workflow_versions
-        test_list_workflow_versions(auth_manager, server_config, workflow_id)
+        check_list_workflow_versions(auth_manager, server_config, workflow_id)
         
         # Test get_workflow_activities
-        test_get_workflow_activities(auth_manager, server_config, workflow_id)
+        check_get_workflow_activities(auth_manager, server_config, workflow_id)
     else:
         logger.warning("No workflows found, skipping detail tests.")
     
     # Test with swapped parameters
-    test_with_swapped_params(auth_manager, server_config)
+    check_with_swapped_params(auth_manager, server_config)
     
     logger.info("Tests completed.") 

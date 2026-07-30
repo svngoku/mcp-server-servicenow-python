@@ -286,7 +286,9 @@ def create_hardware_asset(
         
         return AssetResponse(
             success=True,
-            message="Hardware asset created successfully. The sys_id of the asset is: " + result.get("sys_id"),
+            # The sys_id is carried by asset_id below; concatenating it into the
+            # message duplicated it and raised TypeError when ServiceNow omitted it.
+            message="Hardware asset created successfully",
             asset_id=result.get("sys_id"),
             asset_tag=result.get("asset_tag"),
         ) 

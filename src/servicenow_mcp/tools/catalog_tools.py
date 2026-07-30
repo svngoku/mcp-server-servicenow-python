@@ -61,6 +61,15 @@ class ListCatalogCategoriesParams(BaseModel):
     active: bool = Field(True, description="Whether to only return active categories")
 
 
+class ListCatalogsParams(BaseModel):
+    """Parameters for listing service catalogs."""
+
+    limit: int = Field(10, description="Maximum number of catalogs to return")
+    offset: int = Field(0, description="Offset for pagination")
+    active: Optional[bool] = Field(None, description="Filter catalogs by active status")
+    query: Optional[str] = Field(None, description="Search query matching catalog title or description")
+
+
 class CatalogResponse(BaseModel):
     """Response from catalog operations."""
 
@@ -545,6 +554,70 @@ def list_catalog_categories(
             "success": False,
             "message": f"Error listing catalog categories: {str(e)}",
             "categories": [],
+            "total": 0,
+            "limit": params.limit,
+            "offset": params.offset,
+        }
+
+
+def list_catalogs(
+    config: ServerConfig,
+    auth_manager: AuthManager,
+    params: ListCatalogsParams,
+) -> Dict[str, Any]:
+    """List service catalogs from ServiceNow."""
+    logger.info("Listing service catalogs")
+
+    url = f"{config.instance_url}/api/now/table/sc_catalog"
+    query_params = {
+        "sysparm_limit": params.limit,
+        "sysparm_offset": params.offset,
+        "sysparm_display_value": "true",
+        "sysparm_exclude_reference_link": "true",
+    }
+
+    filters = []
+    if params.active is not None:
+        filters.append(f"active={str(params.active).lower()}")
+    if params.query:
+        filters.append(f"titleLIKE{params.query}^ORdescriptionLIKE{params.query}")
+
+    if filters:
+        query_params["sysparm_query"] = "^".join(filters)
+
+    headers = auth_manager.get_headers()
+    headers["Accept"] = "application/json"
+
+    try:
+        response = requests.get(url, headers=headers, params=query_params)
+        response.raise_for_status()
+
+        result = response.json()
+        catalogs = result.get("result", [])
+        formatted_catalogs = []
+        for catalog in catalogs:
+            formatted_catalogs.append({
+                "sys_id": catalog.get("sys_id", ""),
+                "title": catalog.get("title", ""),
+                "description": catalog.get("description", ""),
+                "active": catalog.get("active", ""),
+            })
+
+        return {
+            "success": True,
+            "message": f"Retrieved {len(formatted_catalogs)} service catalogs",
+            "catalogs": formatted_catalogs,
+            "total": len(formatted_catalogs),
+            "limit": params.limit,
+            "offset": params.offset,
+        }
+
+    except requests.exceptions.RequestException as e:
+        logger.error(f"Error listing service catalogs: {str(e)}")
+        return {
+            "success": False,
+            "message": f"Error listing service catalogs: {str(e)}",
+            "catalogs": [],
             "total": 0,
             "limit": params.limit,
             "offset": params.offset,

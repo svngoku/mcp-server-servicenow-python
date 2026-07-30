@@ -1,17 +1,24 @@
 """
-ServiceNow MCP Server
+ServiceNow MCP Server - legacy HTTP+SSE transport
 
-This module provides the main implementation of the ServiceNow MCP server.
+DEPRECATED. The HTTP+SSE transport has been deprecated since protocol revision
+2025-03-26 and is formally in the Deprecated state under the MCP feature lifecycle
+policy introduced in 2026-07-28. It also cannot express the 2026-07-28 stateless
+core, so clients reaching this endpoint negotiate an older protocol revision.
+
+Use the Streamable HTTP entrypoint (`main.py`) instead. This module is retained so
+existing `servicenow-mcp-sse` deployments keep working during migration.
 """
 
 import argparse
+import logging
 import os
+import warnings
 from typing import Dict, Union
 
 import uvicorn
 from dotenv import load_dotenv
 from mcp.server import Server
-from mcp.server.fastmcp import FastMCP
 from mcp.server.sse import SseServerTransport
 from starlette.applications import Starlette
 from starlette.requests import Request
@@ -19,6 +26,14 @@ from starlette.routing import Mount, Route
 
 from servicenow_mcp.server import ServiceNowMCP
 from servicenow_mcp.utils.config import AuthConfig, AuthType, BasicAuthConfig, ServerConfig
+
+logger = logging.getLogger(__name__)
+
+_DEPRECATION_MESSAGE = (
+    "The HTTP+SSE transport is deprecated (MCP feature lifecycle, revision 2026-07-28) "
+    "and cannot serve the 2026-07-28 stateless protocol core. Migrate to the Streamable "
+    "HTTP entrypoint (main.py / `uv run main.py`)."
+)
 
 
 def create_starlette_app(mcp_server: Server, *, debug: bool = False) -> Starlette:
@@ -71,6 +86,9 @@ class ServiceNowSSEMCP(ServiceNowMCP):
             host: Host address to bind to
             port: Port to listen on
         """
+        warnings.warn(_DEPRECATION_MESSAGE, DeprecationWarning, stacklevel=2)
+        logger.warning(_DEPRECATION_MESSAGE)
+
         # Create Starlette app with SSE transport
         starlette_app = create_starlette_app(self.mcp_server, debug=True)
 

@@ -187,3 +187,6 @@ cython_debug/
 scratch/
 .windsurfrules
 **/CLAUDE.local.md
+
+.cursor/
+.specstory/

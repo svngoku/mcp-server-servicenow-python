@@ -78,6 +78,15 @@ class UpdateCatalogItemVariableParams(BaseModel):
     max: Optional[int] = Field(None, description="Maximum value for numeric fields")
 
 
+class DeleteCatalogItemVariableParams(BaseModel):
+    """Parameters for deleting a catalog item variable."""
+
+    variable_id: str = Field(
+        ...,
+        description="The sys_id of the catalog item variable to delete",
+    )
+
+
 def create_catalog_item_variable(
     config: ServerConfig,
     auth_manager: AuthManager,
@@ -287,3 +296,32 @@ def update_catalog_item_variable(
             success=False,
             message=f"Failed to update catalog item variable: {str(e)}",
         ) 
+
+
+def delete_catalog_item_variable(
+    config: ServerConfig,
+    auth_manager: AuthManager,
+    params: DeleteCatalogItemVariableParams,
+) -> Dict[str, Any]:
+    """Delete an existing variable (form field) from a catalog item."""
+    api_url = f"{config.instance_url}/api/now/table/item_option_new/{params.variable_id}"
+
+    try:
+        response = requests.delete(
+            api_url,
+            headers=auth_manager.get_headers(),
+            timeout=config.timeout,
+        )
+        response.raise_for_status()
+
+        return {
+            "success": True,
+            "message": "Catalog item variable deleted successfully",
+        }
+
+    except requests.RequestException as e:
+        logger.error(f"Failed to delete catalog item variable: {e}")
+        return {
+            "success": False,
+            "message": f"Failed to delete catalog item variable: {str(e)}",
+        }

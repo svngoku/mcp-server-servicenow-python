@@ -17,6 +17,7 @@ from servicenow_mcp.tools.catalog_tools import (
     DeleteCatalogCategoryParams,
     GetCatalogItemParams,
     ListCatalogCategoriesParams,
+    ListCatalogsParams,
     ListCatalogItemsParams,
     MoveCatalogItemsParams,
     UpdateCatalogCategoryParams,
@@ -36,6 +37,7 @@ from servicenow_mcp.tools.catalog_tools import (
 from servicenow_mcp.tools.catalog_tools import (
     list_catalog_categories as list_catalog_categories_tool,
 )
+from servicenow_mcp.tools.catalog_tools import list_catalogs as list_catalogs_tool
 from servicenow_mcp.tools.catalog_tools import (
     list_catalog_items as list_catalog_items_tool,
 )
@@ -50,11 +52,15 @@ from servicenow_mcp.tools.catalog_tools import (
 )
 from servicenow_mcp.tools.catalog_variables import (
     CreateCatalogItemVariableParams,
+    DeleteCatalogItemVariableParams,
     ListCatalogItemVariablesParams,
     UpdateCatalogItemVariableParams,
 )
 from servicenow_mcp.tools.catalog_variables import (
     create_catalog_item_variable as create_catalog_item_variable_tool,
+)
+from servicenow_mcp.tools.catalog_variables import (
+    delete_catalog_item_variable as delete_catalog_item_variable_tool,
 )
 from servicenow_mcp.tools.catalog_variables import (
     list_catalog_item_variables as list_catalog_item_variables_tool,
@@ -129,6 +135,7 @@ from servicenow_mcp.tools.changeset_tools import (
 from servicenow_mcp.tools.incident_tools import (
     AddCommentParams,
     CreateIncidentParams,
+    GetIncidentByNumberParams,
     ListIncidentsParams,
     ResolveIncidentParams,
     UpdateIncidentParams,
@@ -138,6 +145,9 @@ from servicenow_mcp.tools.incident_tools import (
 )
 from servicenow_mcp.tools.incident_tools import (
     create_incident as create_incident_tool,
+)
+from servicenow_mcp.tools.incident_tools import (
+    get_incident_by_number as get_incident_by_number_tool,
 )
 from servicenow_mcp.tools.incident_tools import (
     list_incidents as list_incidents_tool,
@@ -513,6 +523,13 @@ def get_tool_definitions(
             "List incidents from ServiceNow",
             "json",  # Tool returns list/dict, needs JSON dump
         ),
+        "get_incident_by_number": (
+            get_incident_by_number_tool,
+            GetIncidentByNumberParams,
+            str,
+            "Fetch a single incident from ServiceNow by its number",
+            "json",
+        ),
         # Catalog Tools
         "list_catalog_items": (
             list_catalog_items_tool,
@@ -541,6 +558,13 @@ def get_tool_definitions(
             str,  # Expects JSON string
             "List service catalog categories.",
             "json",  # Tool returns list/dict
+        ),
+        "list_catalogs": (
+            list_catalogs_tool,
+            ListCatalogsParams,
+            str,
+            "List service catalogs from ServiceNow",
+            "json",
         ),
         "create_catalog_category": (
             create_catalog_category_tool,
@@ -605,6 +629,13 @@ def get_tool_definitions(
             Dict[str, Any],  # Expects dict
             "Update a catalog item variable",
             "dict",  # Tool returns Pydantic model
+        ),
+        "delete_catalog_item_variable": (
+            delete_catalog_item_variable_tool,
+            DeleteCatalogItemVariableParams,
+            Dict[str, Any],
+            "Delete a variable (form field) from a service catalog item",
+            "json",
         ),
         "order_catalog_item": (
             order_catalog_item_tool,

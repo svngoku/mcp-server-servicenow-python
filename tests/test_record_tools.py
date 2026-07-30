@@ -15,8 +15,7 @@ from servicenow_mcp.tools.record_tools import (
     create_problem,
     _resolve_user_id,
 )
-from servicenow_mcp.utils.config import ServerConfig
-import os
+from servicenow_mcp.utils.config import AuthConfig, AuthType, BasicAuthConfig, ServerConfig
 
 
 class TestRecordTools(unittest.TestCase):
@@ -24,16 +23,17 @@ class TestRecordTools(unittest.TestCase):
 
     def setUp(self):
         """Set up test fixtures."""
-        instance_url = os.environ.get("SNOW_INSTANCE_URL")
-        api_url = f"{instance_url}/api/now"
         self.config = ServerConfig(
-            instance_url=instance_url,
-            api_url=api_url,
-            auth={"type": "basic", "username": os.environ.get("SNOW_INSTANCE_UNAME"), "password": os.environ.get("SNOW_INSTANCE_PWD")},
+            instance_url="https://test.service-now.com",
+            auth=AuthConfig(
+                type=AuthType.BASIC,
+                basic=BasicAuthConfig(
+                    username="test_user", password="test_password"
+                ),
+            ),
             timeout=30,
         )
-        self.auth_manager = Mock(spec=AuthManager)
-        self.auth_manager.get_headers.return_value = {"Authorization": "Basic test"}
+        self.auth_manager = AuthManager(self.config.auth)
 
     @patch("servicenow_mcp.tools.record_tools.requests.post")
     def test_create_problem_success(self, mock_post):

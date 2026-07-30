@@ -6,11 +6,14 @@ import unittest
 from unittest.mock import MagicMock, patch
 import requests
 
+from servicenow_mcp.auth.auth_manager import AuthManager
 from servicenow_mcp.tools.catalog_variables import (
     CreateCatalogItemVariableParams,
+    DeleteCatalogItemVariableParams,
     ListCatalogItemVariablesParams,
     UpdateCatalogItemVariableParams,
     create_catalog_item_variable,
+    delete_catalog_item_variable,
     list_catalog_item_variables,
     update_catalog_item_variable,
 )
@@ -35,8 +38,7 @@ class TestCatalogVariablesTools(unittest.TestCase):
                 )
             ),
         )
-        self.auth_manager = MagicMock()
-        self.auth_manager.get_headers.return_value = {"Content-Type": "application/json"}
+        self.auth_manager = AuthManager(self.config.auth, self.config.instance_url)
 
     @patch("requests.post")
     def test_create_catalog_item_variable(self, mock_post):
@@ -346,6 +348,43 @@ class TestCatalogVariablesTools(unittest.TestCase):
         # Verify result
         self.assertFalse(result.success)
         self.assertTrue("failed" in result.message.lower())
+
+    @patch("servicenow_mcp.tools.catalog_variables.requests.delete")
+    def test_delete_catalog_item_variable(self, mock_delete):
+        """Test deleting a catalog item variable."""
+        mock_response = MagicMock()
+        mock_response.raise_for_status = MagicMock()
+        mock_delete.return_value = mock_response
+
+        result = delete_catalog_item_variable(
+            self.config,
+            self.auth_manager,
+            DeleteCatalogItemVariableParams(variable_id="var1"),
+        )
+
+        self.assertTrue(result["success"])
+        self.assertEqual(result["message"], "Catalog item variable deleted successfully")
+        mock_delete.assert_called_once()
+        args, kwargs = mock_delete.call_args
+        self.assertEqual(
+            args[0],
+            "https://test.service-now.com/api/now/table/item_option_new/var1",
+        )
+        self.assertEqual(kwargs["timeout"], self.config.timeout)
+
+    @patch("servicenow_mcp.tools.catalog_variables.requests.delete")
+    def test_delete_catalog_item_variable_error(self, mock_delete):
+        """Test deleting a catalog item variable with a request error."""
+        mock_delete.side_effect = requests.RequestException("Test error")
+
+        result = delete_catalog_item_variable(
+            self.config,
+            self.auth_manager,
+            DeleteCatalogItemVariableParams(variable_id="var1"),
+        )
+
+        self.assertFalse(result["success"])
+        self.assertIn("Test error", result["message"])
 
 
 if __name__ == "__main__":

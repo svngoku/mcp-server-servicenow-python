@@ -11,6 +11,7 @@ from servicenow_mcp.auth.auth_manager import AuthManager
 from servicenow_mcp.tools.catalog_tools import (
     GetCatalogItemParams,
     ListCatalogCategoriesParams,
+    ListCatalogsParams,
     ListCatalogItemsParams,
     CreateCatalogCategoryParams,
     UpdateCatalogCategoryParams,
@@ -18,6 +19,7 @@ from servicenow_mcp.tools.catalog_tools import (
     get_catalog_item,
     get_catalog_item_variables,
     list_catalog_categories,
+    list_catalogs,
     list_catalog_items,
     create_catalog_category,
     update_catalog_category,
@@ -310,6 +312,62 @@ class TestCatalogTools(unittest.TestCase):
         self.assertFalse(result["success"])
         self.assertEqual(len(result["categories"]), 0)
         self.assertIn("Error", result["message"])
+
+    @patch("servicenow_mcp.tools.catalog_tools.requests.get")
+    def test_list_catalogs(self, mock_get):
+        """Test listing service catalogs."""
+        mock_response = MagicMock()
+        mock_response.json.return_value = {
+            "result": [{
+                "sys_id": "catalog1",
+                "title": "Service Catalog",
+                "description": "Employee services",
+                "active": "true",
+                "ignored": "value",
+            }]
+        }
+        mock_response.raise_for_status = MagicMock()
+        mock_get.return_value = mock_response
+
+        params = ListCatalogsParams(limit=5, offset=10, active=True, query="service")
+        result = list_catalogs(self.config, self.auth_manager, params)
+
+        self.assertTrue(result["success"])
+        self.assertEqual(result["total"], 1)
+        self.assertEqual(result["limit"], 5)
+        self.assertEqual(result["offset"], 10)
+        self.assertEqual(result["catalogs"], [{
+            "sys_id": "catalog1",
+            "title": "Service Catalog",
+            "description": "Employee services",
+            "active": "true",
+        }])
+        args, kwargs = mock_get.call_args
+        self.assertEqual(args[0], "https://example.service-now.com/api/now/table/sc_catalog")
+        self.assertEqual(kwargs["params"]["sysparm_limit"], 5)
+        self.assertEqual(kwargs["params"]["sysparm_offset"], 10)
+        self.assertEqual(
+            kwargs["params"]["sysparm_query"],
+            "active=true^titleLIKEservice^ORdescriptionLIKEservice",
+        )
+        self.assertEqual(kwargs["params"]["sysparm_display_value"], "true")
+        self.assertEqual(kwargs["params"]["sysparm_exclude_reference_link"], "true")
+
+    @patch("servicenow_mcp.tools.catalog_tools.requests.get")
+    def test_list_catalogs_error(self, mock_get):
+        """Test listing service catalogs with a request error."""
+        mock_get.side_effect = requests.RequestException("Test error")
+
+        result = list_catalogs(
+            self.config,
+            self.auth_manager,
+            ListCatalogsParams(),
+        )
+
+        self.assertFalse(result["success"])
+        self.assertEqual(result["catalogs"], [])
+        self.assertEqual(result["total"], 0)
+        self.assertIn("Test error", result["message"])
 
     @patch("requests.post")
     def test_create_catalog_category(self, mock_post):

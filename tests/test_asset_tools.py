@@ -7,29 +7,24 @@ import unittest
 from unittest.mock import Mock, patch
 
 import requests
-import os
 
 from servicenow_mcp.auth.auth_manager import AuthManager
 from servicenow_mcp.tools.asset_tools import (
     CreateAssetParams,
     UpdateAssetParams,
-    GetAssetParams,
-    ListAssetsParams,
+    GetAssetsParams,
     ListHardwareAssetsParams,
     DeleteAssetParams,
     TransferAssetParams,
-    SearchAssetsByNameParams,
     create_asset,
     update_asset,
-    get_asset,
-    list_assets,
+    get_assets,
     list_hardware_assets,
     delete_asset,
     transfer_asset,
-    search_assets_by_name,
 )
-from servicenow_mcp.utils.resolvers import resolve_user_id, resolve_asset_id
-from servicenow_mcp.utils.config import ServerConfig
+from servicenow_mcp.utils.config import AuthConfig, AuthType, BasicAuthConfig, ServerConfig
+from servicenow_mcp.utils.resolvers import resolve_asset_id, resolve_user_id
 
 
 class TestAssetTools(unittest.TestCase):
@@ -37,12 +32,14 @@ class TestAssetTools(unittest.TestCase):
 
     def setUp(self):
         """Set up test fixtures."""
-        instance_url = os.environ.get("SNOW_INSTANCE_URL")
-        api_url = f"{instance_url}/api/now"
         self.config = ServerConfig(
-            instance_url=instance_url,
-            api_url=api_url,
-            auth={"type": "basic", "username": os.environ.get("SNOW_INSTANCE_UNAME"), "password": os.environ.get("SNOW_INSTANCE_PWD")},
+            instance_url="https://test.service-now.com",
+            auth=AuthConfig(
+                type=AuthType.BASIC,
+                basic=BasicAuthConfig(
+                    username="test_user", password="test_password"
+                ),
+            ),
             timeout=30,
         )
         self.auth_manager = Mock(spec=AuthManager)
@@ -66,7 +63,6 @@ class TestAssetTools(unittest.TestCase):
         # Test parameters
         params = CreateAssetParams(
             asset_tag="ASSET001",
-            display_name="Test Laptop",
             model="Dell XPS 13",
             serial_number="SN123456",
             cost="1500",
@@ -88,10 +84,10 @@ class TestAssetTools(unittest.TestCase):
         
         expected_data = {
             "asset_tag": "ASSET001",
-            "display_name": "Test Laptop",
             "model": "Dell XPS 13",
             "serial_number": "SN123456",
             "cost": "1500",
+            "install_status": "1",
         }
         self.assertEqual(call_args[1]["json"], expected_data)
 
@@ -110,7 +106,7 @@ class TestAssetTools(unittest.TestCase):
         mock_post.return_value = mock_response
 
         # Mock user resolution
-        with patch("servicenow_mcp.tools.asset_tools._resolve_user_id") as mock_resolve:
+        with patch("servicenow_mcp.tools.asset_tools.resolve_user_id") as mock_resolve:
             mock_resolve.return_value = "user_sys_id"
 
             params = CreateAssetParams(
@@ -127,7 +123,7 @@ class TestAssetTools(unittest.TestCase):
     @patch("servicenow_mcp.tools.asset_tools.requests.post")
     def test_create_asset_user_not_found(self, mock_post):
         """Test asset creation when assigned user is not found."""
-        with patch("servicenow_mcp.tools.asset_tools._resolve_user_id") as mock_resolve:
+        with patch("servicenow_mcp.tools.asset_tools.resolve_user_id") as mock_resolve:
             mock_resolve.return_value = None
 
             params = CreateAssetParams(
@@ -156,7 +152,7 @@ class TestAssetTools(unittest.TestCase):
         self.assertFalse(result.success)
         self.assertIn("Failed to create asset", result.message)
 
-    @patch("servicenow_mcp.tools.asset_tools._resolve_asset_id")
+    @patch("servicenow_mcp.tools.asset_tools.resolve_asset_id")
     @patch("servicenow_mcp.tools.asset_tools.requests.patch")
     def test_update_asset_success(self, mock_patch, mock_resolve_asset):
         """Test successful asset update."""
@@ -186,7 +182,7 @@ class TestAssetTools(unittest.TestCase):
         self.assertEqual(result.message, "Asset updated successfully")
         mock_resolve_asset.assert_called_once_with(self.config, self.auth_manager, "ASSET001")
 
-    @patch("servicenow_mcp.tools.asset_tools._resolve_asset_id")
+    @patch("servicenow_mcp.tools.asset_tools.resolve_asset_id")
     def test_update_asset_not_found(self, mock_resolve_asset):
         """Test asset update when asset is not found."""
         mock_resolve_asset.return_value = None
@@ -215,12 +211,12 @@ class TestAssetTools(unittest.TestCase):
         }
         mock_get.return_value = mock_response
 
-        params = GetAssetParams(asset_id="asset_sys_id")
-        result = get_asset(self.config, self.auth_manager, params)
+        params = GetAssetsParams(asset_id="asset_sys_id")
+        result = get_assets(self.config, self.auth_manager, params)
 
         self.assertTrue(result["success"])
-        self.assertEqual(result["message"], "Asset found")
-        self.assertIn("asset", result)
+        self.assertEqual(result["message"], "Found 1 assets")
+        self.assertIn("assets", result)
 
     @patch("servicenow_mcp.tools.asset_tools.requests.get")
     def test_get_asset_by_tag_success(self, mock_get):
@@ -236,8 +232,8 @@ class TestAssetTools(unittest.TestCase):
         }
         mock_get.return_value = mock_response
 
-        params = GetAssetParams(asset_tag="ASSET001")
-        result = get_asset(self.config, self.auth_manager, params)
+        params = GetAssetsParams(asset_tag="ASSET001")
+        result = get_assets(self.config, self.auth_manager, params)
 
         self.assertTrue(result["success"])
         # Verify query parameters
@@ -254,21 +250,26 @@ class TestAssetTools(unittest.TestCase):
         mock_response.json.return_value = {"result": []}
         mock_get.return_value = mock_response
 
-        params = GetAssetParams(asset_id="nonexistent_id")
-        result = get_asset(self.config, self.auth_manager, params)
+        params = GetAssetsParams(asset_id="nonexistent_id")
+        result = get_assets(self.config, self.auth_manager, params)
 
-        self.assertFalse(result["success"])
-        self.assertEqual(result["message"], "Asset not found")
+        self.assertTrue(result["success"])
+        self.assertEqual(result["message"], "Found 0 assets")
 
-    def test_get_asset_no_params(self):
-        """Test asset retrieval with no search parameters."""
-        params = GetAssetParams()
-        result = get_asset(self.config, self.auth_manager, params)
+    @patch("servicenow_mcp.tools.asset_tools.requests.get")
+    def test_get_assets_no_filters(self, mock_get):
+        """Test listing assets with no filters."""
+        mock_response = Mock()
+        mock_response.raise_for_status.return_value = None
+        mock_response.json.return_value = {"result": []}
+        mock_get.return_value = mock_response
 
-        self.assertFalse(result["success"])
-        self.assertIn("At least one search parameter is required", result["message"])
+        result = get_assets(self.config, self.auth_manager, GetAssetsParams())
 
-    @patch("servicenow_mcp.tools.asset_tools._resolve_user_id")
+        self.assertTrue(result["success"])
+        self.assertEqual(result["count"], 0)
+
+    @patch("servicenow_mcp.tools.asset_tools.resolve_user_id")
     @patch("servicenow_mcp.tools.asset_tools.requests.get")
     def test_list_assets_with_filters(self, mock_get, mock_resolve_user):
         """Test asset listing with filters."""
@@ -292,14 +293,14 @@ class TestAssetTools(unittest.TestCase):
         }
         mock_get.return_value = mock_response
 
-        params = ListAssetsParams(
+        params = GetAssetsParams(
             limit=20,
             assigned_to="john.doe",
             state="1",
             query="Laptop",
         )
 
-        result = list_assets(self.config, self.auth_manager, params)
+        result = get_assets(self.config, self.auth_manager, params)
 
         self.assertTrue(result["success"])
         self.assertEqual(result["count"], 2)
@@ -324,12 +325,12 @@ class TestAssetTools(unittest.TestCase):
         }
         mock_get.return_value = mock_response
 
-        params = ListAssetsParams(
+        params = GetAssetsParams(
             limit=10,
             name="Dell XPS",
         )
 
-        result = list_assets(self.config, self.auth_manager, params)
+        result = get_assets(self.config, self.auth_manager, params)
 
         self.assertTrue(result["success"])
         self.assertEqual(result["count"], 1)
@@ -360,13 +361,13 @@ class TestAssetTools(unittest.TestCase):
         }
         mock_get.return_value = mock_response
 
-        params = SearchAssetsByNameParams(
+        params = GetAssetsParams(
             name="Dell XPS",
             limit=10,
             exact_match=False,
         )
 
-        result = search_assets_by_name(self.config, self.auth_manager, params)
+        result = get_assets(self.config, self.auth_manager, params)
 
         self.assertTrue(result["success"])
         self.assertEqual(result["count"], 2)
@@ -395,13 +396,13 @@ class TestAssetTools(unittest.TestCase):
         }
         mock_get.return_value = mock_response
 
-        params = SearchAssetsByNameParams(
+        params = GetAssetsParams(
             name="Dell XPS 13",
             limit=10,
             exact_match=True,
         )
 
-        result = search_assets_by_name(self.config, self.auth_manager, params)
+        result = get_assets(self.config, self.auth_manager, params)
 
         self.assertTrue(result["success"])
         self.assertEqual(result["count"], 1)
@@ -421,12 +422,12 @@ class TestAssetTools(unittest.TestCase):
         mock_response.json.return_value = {"result": []}
         mock_get.return_value = mock_response
 
-        params = SearchAssetsByNameParams(
+        params = GetAssetsParams(
             name="Nonexistent Asset",
             limit=10,
         )
 
-        result = search_assets_by_name(self.config, self.auth_manager, params)
+        result = get_assets(self.config, self.auth_manager, params)
 
         self.assertTrue(result["success"])
         self.assertEqual(result["count"], 0)
@@ -437,17 +438,17 @@ class TestAssetTools(unittest.TestCase):
         """Test search assets by name with API error."""
         mock_get.side_effect = requests.RequestException("API Error")
 
-        params = SearchAssetsByNameParams(
+        params = GetAssetsParams(
             name="Dell XPS",
             limit=10,
         )
 
-        result = search_assets_by_name(self.config, self.auth_manager, params)
+        result = get_assets(self.config, self.auth_manager, params)
 
         self.assertFalse(result["success"])
-        self.assertIn("Failed to search assets by name", result["message"])
+        self.assertIn("Failed to get assets", result["message"])
 
-    @patch("servicenow_mcp.tools.asset_tools._resolve_asset_id")
+    @patch("servicenow_mcp.tools.asset_tools.resolve_asset_id")
     @patch("servicenow_mcp.tools.asset_tools.requests.delete")
     def test_delete_asset_success(self, mock_delete, mock_resolve_asset):
         """Test successful asset deletion."""
@@ -464,7 +465,7 @@ class TestAssetTools(unittest.TestCase):
         self.assertEqual(result.message, "Asset deleted successfully")
         self.assertEqual(result.asset_id, "asset_sys_id")
 
-    @patch("servicenow_mcp.tools.asset_tools._resolve_asset_id")
+    @patch("servicenow_mcp.tools.asset_tools.resolve_asset_id")
     def test_delete_asset_not_found(self, mock_resolve_asset):
         """Test asset deletion when asset is not found."""
         mock_resolve_asset.return_value = None
@@ -475,8 +476,8 @@ class TestAssetTools(unittest.TestCase):
         self.assertFalse(result.success)
         self.assertIn("Could not find asset", result.message)
 
-    @patch("servicenow_mcp.tools.asset_tools._resolve_user_id")
-    @patch("servicenow_mcp.tools.asset_tools._resolve_asset_id")
+    @patch("servicenow_mcp.tools.asset_tools.resolve_user_id")
+    @patch("servicenow_mcp.tools.asset_tools.resolve_asset_id")
     @patch("servicenow_mcp.tools.asset_tools.requests.patch")
     def test_transfer_asset_success(self, mock_patch, mock_resolve_asset, mock_resolve_user):
         """Test successful asset transfer."""
@@ -516,7 +517,7 @@ class TestAssetTools(unittest.TestCase):
         self.assertIn("Asset transferred to jane.doe", patch_data["comments"])
         self.assertIn("Employee transfer", patch_data["comments"])
 
-    @patch("servicenow_mcp.tools.asset_tools._resolve_asset_id")
+    @patch("servicenow_mcp.tools.asset_tools.resolve_asset_id")
     def test_transfer_asset_asset_not_found(self, mock_resolve_asset):
         """Test asset transfer when asset is not found."""
         mock_resolve_asset.return_value = None
@@ -531,8 +532,8 @@ class TestAssetTools(unittest.TestCase):
         self.assertFalse(result.success)
         self.assertIn("Could not find asset", result.message)
 
-    @patch("servicenow_mcp.tools.asset_tools._resolve_user_id")
-    @patch("servicenow_mcp.tools.asset_tools._resolve_asset_id")
+    @patch("servicenow_mcp.tools.asset_tools.resolve_user_id")
+    @patch("servicenow_mcp.tools.asset_tools.resolve_asset_id")
     def test_transfer_asset_user_not_found(self, mock_resolve_asset, mock_resolve_user):
         """Test asset transfer when new user is not found."""
         mock_resolve_asset.return_value = "asset_sys_id"
@@ -558,7 +559,7 @@ class TestAssetTools(unittest.TestCase):
         }
         mock_get.return_value = mock_response
 
-        result = _resolve_user_id(self.config, self.auth_manager, "john.doe")
+        result = resolve_user_id(self.config, self.auth_manager, "john.doe")
 
         self.assertEqual(result, "user_sys_id")
         # Verify it tried username first
@@ -581,7 +582,7 @@ class TestAssetTools(unittest.TestCase):
         
         mock_get.side_effect = [mock_response_empty, mock_response_success]
 
-        result = _resolve_user_id(self.config, self.auth_manager, "john.doe@company.com")
+        result = resolve_user_id(self.config, self.auth_manager, "john.doe@company.com")
 
         self.assertEqual(result, "user_sys_id")
         # Verify it made two calls
@@ -589,8 +590,8 @@ class TestAssetTools(unittest.TestCase):
 
     def test_resolve_user_id_sys_id_passthrough(self):
         """Test user ID resolution passes through sys_id unchanged."""
-        sys_id = "a1b2c3d4e5f6789012345678901234567"
-        result = _resolve_user_id(self.config, self.auth_manager, sys_id)
+        sys_id = "a1b2c3d4e5f678901234567890123456"
+        result = resolve_user_id(self.config, self.auth_manager, sys_id)
         self.assertEqual(result, sys_id)
 
     @patch("servicenow_mcp.tools.asset_tools.requests.get")
@@ -603,7 +604,7 @@ class TestAssetTools(unittest.TestCase):
         }
         mock_get.return_value = mock_response
 
-        result = _resolve_asset_id(self.config, self.auth_manager, "ASSET001")
+        result = resolve_asset_id(self.config, self.auth_manager, "ASSET001")
 
         self.assertEqual(result, "asset_sys_id")
         call_args = mock_get.call_args
@@ -611,8 +612,8 @@ class TestAssetTools(unittest.TestCase):
 
     def test_resolve_asset_id_sys_id_passthrough(self):
         """Test asset ID resolution passes through sys_id unchanged."""
-        sys_id = "a1b2c3d4e5f6789012345678901234567"
-        result = _resolve_asset_id(self.config, self.auth_manager, sys_id)
+        sys_id = "a1b2c3d4e5f678901234567890123456"
+        result = resolve_asset_id(self.config, self.auth_manager, sys_id)
         self.assertEqual(result, sys_id)
 
     @patch("servicenow_mcp.tools.asset_tools.requests.get")
@@ -623,7 +624,7 @@ class TestAssetTools(unittest.TestCase):
         mock_response.json.return_value = {"result": []}
         mock_get.return_value = mock_response
 
-        result = _resolve_asset_id(self.config, self.auth_manager, "INVALID_TAG")
+        result = resolve_asset_id(self.config, self.auth_manager, "INVALID_TAG")
 
         self.assertIsNone(result)
 
@@ -669,7 +670,7 @@ class TestAssetTools(unittest.TestCase):
         self.assertEqual(call_args[1]["params"]["sysparm_limit"], "10")
         self.assertEqual(call_args[1]["params"]["sysparm_display_value"], "true")
 
-    @patch("servicenow_mcp.tools.asset_tools._resolve_user_id")
+    @patch("servicenow_mcp.tools.asset_tools.resolve_user_id")
     @patch("servicenow_mcp.tools.asset_tools.requests.get")
     def test_list_hardware_assets_with_assigned_to_filter(self, mock_get, mock_resolve_user):
         """Test hardware assets listing with assigned_to filter."""
@@ -707,7 +708,7 @@ class TestAssetTools(unittest.TestCase):
         query_param = call_args[1]["params"]["sysparm_query"]
         self.assertEqual(query_param, "assigned_to=user_sys_id_123")
 
-    @patch("servicenow_mcp.tools.asset_tools._resolve_user_id")
+    @patch("servicenow_mcp.tools.asset_tools.resolve_user_id")
     @patch("servicenow_mcp.tools.asset_tools.requests.get")
     def test_list_hardware_assets_user_not_resolved(self, mock_get, mock_resolve_user):
         """Test hardware assets listing when assigned user cannot be resolved."""
@@ -806,7 +807,7 @@ class TestAssetTools(unittest.TestCase):
         self.assertIn("serial_numberLIKELAPTOP", query_param)
         self.assertIn("modelLIKELAPTOP", query_param)
 
-    @patch("servicenow_mcp.tools.asset_tools._resolve_user_id")
+    @patch("servicenow_mcp.tools.asset_tools.resolve_user_id")
     @patch("servicenow_mcp.tools.asset_tools.requests.get")
     def test_list_hardware_assets_with_multiple_filters(self, mock_get, mock_resolve_user):
         """Test hardware assets listing with multiple filters."""

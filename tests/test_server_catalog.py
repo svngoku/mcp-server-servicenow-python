@@ -1,25 +1,28 @@
 """
 Tests for the ServiceNow MCP server integration with catalog functionality.
+
+These exercise the MCP surface the server actually exposes under protocol revision
+2026-07-28: the `tools/list` and `tools/call` handlers on the low-level Server. The
+previous version of this file called `_register_tools()` / `_register_resources()`,
+which are not part of this class.
 """
 
+import json
 import unittest
-from unittest.mock import MagicMock, patch
 
-from servicenow_mcp.server import ServiceNowMCP
-from servicenow_mcp.tools.catalog_tools import (
-    GetCatalogItemParams,
-    ListCatalogCategoriesParams,
-    ListCatalogItemsParams,
+from tests.mcp_helpers import (
+    build_server,
+    call_tool,
+    list_tools,
+    list_tools_via_client,
+    patch_tool_impl,
 )
-from servicenow_mcp.tools.catalog_tools import (
-    get_catalog_item as get_catalog_item_tool,
-)
-from servicenow_mcp.tools.catalog_tools import (
-    list_catalog_categories as list_catalog_categories_tool,
-)
-from servicenow_mcp.tools.catalog_tools import (
-    list_catalog_items as list_catalog_items_tool,
-)
+
+CATALOG_TOOLS = [
+    "list_catalog_items",
+    "get_catalog_item",
+    "list_catalog_categories",
+]
 
 
 class TestServerCatalog(unittest.TestCase):
@@ -27,116 +30,99 @@ class TestServerCatalog(unittest.TestCase):
 
     def setUp(self):
         """Set up test fixtures."""
-        # Create a mock config
-        self.config = {
-            "instance_url": "https://example.service-now.com",
-            "auth": {
-                "type": "basic",
-                "basic": {
-                    "username": "admin",
-                    "password": "password",
-                },
-            },
-        }
+        self.server = build_server()
 
-        # Create a mock server
-        self.server = ServiceNowMCP(self.config)
+    def test_catalog_tools_are_exposed(self):
+        """Catalog tools are advertised by tools/list."""
+        listed = {tool.name for tool in list_tools(self.server).tools}
+        for name in CATALOG_TOOLS:
+            self.assertIn(name, listed, f"Expected {name} to be exposed by tools/list")
 
-        # Mock the FastMCP server
-        self.server.mcp_server = MagicMock()
-        self.server.mcp_server.resource = MagicMock()
-        self.server.mcp_server.tool = MagicMock()
+    def test_tools_list_is_deterministic_and_unique(self):
+        """tools/list has a stable order and no duplicate names."""
+        names = [tool.name for tool in list_tools(self.server).tools]
 
-    def test_register_catalog_resources(self):
-        """Test that catalog resources are registered correctly."""
-        # Call the method to register resources
-        self.server._register_resources()
+        self.assertEqual(names, sorted(names), "tools/list is not in deterministic order")
+        self.assertEqual(len(names), len(set(names)), "tools/list contains duplicate names")
 
-        # Check that the resource decorators were called
-        resource_calls = self.server.mcp_server.resource.call_args_list
-        resource_paths = [call[0][0] for call in resource_calls]
+    def test_tools_list_is_cacheable_over_the_protocol(self):
+        """A client observes the SEP-2549 cache hints on tools/list.
 
-        # Check that catalog resources are registered
-        self.assertIn("catalog://items", resource_paths)
-        self.assertIn("catalog://categories", resource_paths)
-        self.assertIn("catalog://{item_id}", resource_paths)
+        Asserted through a real client because the SDK dispatcher, not the handler,
+        fills ttlMs/cacheScope from the server-wide CACHE_HINTS.
+        """
+        result = list_tools_via_client(self.server)
 
-    def test_register_catalog_tools(self):
-        """Test that catalog tools are registered correctly."""
-        # Call the method to register tools
-        self.server._register_tools()
+        self.assertEqual(result.result_type, "complete")
+        self.assertEqual(result.ttl_ms, 60_000)
+        self.assertEqual(result.cache_scope, "public")
 
-        # Check that the tool decorator was called
-        self.server.mcp_server.tool.assert_called()
+    def test_list_catalog_items_tool(self):
+        """The list_catalog_items tool dispatches and serializes its result."""
+        captured = {}
 
-        # Get the tool functions
-        tool_calls = self.server.mcp_server.tool.call_args_list
-        
-        # Instead of trying to extract names from the call args, just check that the decorator was called
-        # the right number of times (at least 3 times for the catalog tools)
-        self.assertGreaterEqual(len(tool_calls), 3)
+        def fake_impl(config, auth_manager, params):
+            captured["params"] = params
+            return {
+                "success": True,
+                "message": "Retrieved 1 catalog items",
+                "items": [{"sys_id": "item1", "name": "Laptop"}],
+            }
 
-    @patch("servicenow_mcp.tools.catalog_tools.list_catalog_items")
-    def test_list_catalog_items_tool(self, mock_list_catalog_items):
-        """Test the list_catalog_items tool."""
-        # Mock the tool function
-        mock_list_catalog_items.return_value = {
-            "success": True,
-            "message": "Retrieved 1 catalog items",
-            "items": [
-                {
-                    "sys_id": "item1",
-                    "name": "Laptop",
-                }
-            ],
-        }
+        patch_tool_impl(self.server, "list_catalog_items", fake_impl)
+        result = call_tool(self.server, "list_catalog_items", {"limit": 5})
 
-        # Register the tools
-        self.server._register_tools()
+        self.assertFalse(result.is_error)
+        payload = json.loads(result.content[0].text)
+        self.assertTrue(payload["success"])
+        self.assertEqual(payload["items"][0]["name"], "Laptop")
+        self.assertEqual(captured["params"].limit, 5)
 
-        # Check that the tool decorator was called
-        self.server.mcp_server.tool.assert_called()
+    def test_get_catalog_item_tool(self):
+        """The get_catalog_item tool dispatches with its required argument."""
 
-    @patch("servicenow_mcp.tools.catalog_tools.get_catalog_item")
-    def test_get_catalog_item_tool(self, mock_get_catalog_item):
-        """Test the get_catalog_item tool."""
-        # Mock the tool function
-        mock_get_catalog_item.return_value = {
-            "success": True,
-            "message": "Retrieved catalog item: Laptop",
-            "data": {
-                "sys_id": "item1",
-                "name": "Laptop",
-            },
-        }
+        def fake_impl(config, auth_manager, params):
+            return {
+                "success": True,
+                "message": "Retrieved catalog item: Laptop",
+                "data": {"sys_id": params.item_id, "name": "Laptop"},
+            }
 
-        # Register the tools
-        self.server._register_tools()
+        patch_tool_impl(self.server, "get_catalog_item", fake_impl)
+        result = call_tool(self.server, "get_catalog_item", {"item_id": "item1"})
 
-        # Check that the tool decorator was called
-        self.server.mcp_server.tool.assert_called()
+        self.assertFalse(result.is_error)
+        payload = json.loads(result.content[0].text)
+        self.assertEqual(payload["data"]["sys_id"], "item1")
 
-    @patch("servicenow_mcp.tools.catalog_tools.list_catalog_categories")
-    def test_list_catalog_categories_tool(self, mock_list_catalog_categories):
-        """Test the list_catalog_categories tool."""
-        # Mock the tool function
-        mock_list_catalog_categories.return_value = {
-            "success": True,
-            "message": "Retrieved 1 catalog categories",
-            "categories": [
-                {
-                    "sys_id": "cat1",
-                    "title": "Hardware",
-                }
-            ],
-        }
+    def test_list_catalog_categories_tool(self):
+        """The list_catalog_categories tool dispatches and serializes its result."""
 
-        # Register the tools
-        self.server._register_tools()
+        def fake_impl(config, auth_manager, params):
+            return {
+                "success": True,
+                "message": "Retrieved 1 catalog categories",
+                "categories": [{"sys_id": "cat1", "title": "Hardware"}],
+            }
 
-        # Check that the tool decorator was called
-        self.server.mcp_server.tool.assert_called()
+        patch_tool_impl(self.server, "list_catalog_categories", fake_impl)
+        result = call_tool(self.server, "list_catalog_categories", {})
+
+        self.assertFalse(result.is_error)
+        payload = json.loads(result.content[0].text)
+        self.assertEqual(payload["categories"][0]["title"], "Hardware")
+
+    def test_invalid_arguments_are_visible_to_the_model(self):
+        """Validation failures come back as isError results, not sanitized RPC errors.
+
+        MCP 2.x hides the detail of a raised exception from the model, so the server
+        must return the message in the result for the model to be able to correct itself.
+        """
+        result = call_tool(self.server, "get_catalog_item", {})
+
+        self.assertTrue(result.is_error)
+        self.assertIn("Invalid arguments", result.content[0].text)
 
 
 if __name__ == "__main__":
-    unittest.main() 
+    unittest.main()
