@@ -4,6 +4,8 @@ Tests for the changeset resources.
 This module contains tests for the changeset resources in the ServiceNow MCP server.
 """
 
+# ruff: noqa: E402  -- the module-level skip below must precede the imports it guards,
+# so the remaining imports are deliberately not at the top of the file.
 import pytest
 
 # The module under test, `servicenow_mcp.resources.changesets`, has never existed in this repository: there is no

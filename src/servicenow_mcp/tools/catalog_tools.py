@@ -589,7 +589,7 @@ def list_catalogs(
     headers["Accept"] = "application/json"
 
     try:
-        response = requests.get(url, headers=headers, params=query_params)
+        response = requests.get(url, headers=headers, params=query_params, timeout=config.timeout)
         response.raise_for_status()
 
         result = response.json()

@@ -107,9 +107,19 @@ The server exposes the MCP endpoint at:
 | `SERVICENOW_API_KEY` | Yes*** | API key for api_key auth |
 | `SERVICENOW_DEBUG` | No | Enable debug logging (`true`/`false`) |
 | `MCP_TOOL_PACKAGE` | No | Tool package to load (default: `full`) |
-| `HOST` | No | Address the HTTP server binds (default: `0.0.0.0`) |
+| `HOST` | No | Address the HTTP server binds (default: `127.0.0.1`; the Docker image sets `0.0.0.0`) |
 | `PORT` | No | HTTP server port (default: `3000`) |
 | `MCP_HTTP_PATH` | No | Path the MCP endpoint is served on (default: `/mcp`) |
+| `MCP_ALLOWED_HOSTS` | No | Comma-separated `Host` allowlist enabling DNS-rebinding protection (e.g. `mcp.example.com,mcp.example.com:443`) |
+| `MCP_ALLOWED_ORIGINS` | No | Comma-separated `Origin` allowlist, used with `MCP_ALLOWED_HOSTS` |
+
+> **Security:** the MCP endpoint does **not authenticate callers**. Any client that can
+> reach it can invoke tools using this server's ServiceNow credentials. `HOST` therefore
+> defaults to loopback, and binding every interface is a deliberate opt-in (the Docker
+> image sets `HOST=0.0.0.0` because a container must be reachable on its published port).
+> When you expose it, restrict access at the network boundary and set `MCP_ALLOWED_HOSTS`
+> / `MCP_ALLOWED_ORIGINS` to turn on `Host`/`Origin` validation. The server logs a warning
+> on startup whenever it binds a non-loopback address without an allowlist.
 
 \* Required for basic auth. \*\* Required for OAuth. \*\*\* Required for API key auth.
 
@@ -144,8 +154,10 @@ This is the transport to use for remote/hosted deployments:
 uv run main.py
 ```
 
-It serves `POST /mcp` on `0.0.0.0:3000` by default; override with `HOST`, `PORT`, and
-`MCP_HTTP_PATH`. This is also what the Docker image runs.
+It serves `POST /mcp` on `127.0.0.1:3000` by default; override with `HOST`, `PORT`, and
+`MCP_HTTP_PATH`. This is also what the Docker image runs, which sets `HOST=0.0.0.0` so the
+published port is reachable — see the security note under Environment Variables before
+exposing it.
 
 ### Standard (stdio) Mode
 
@@ -243,8 +255,8 @@ To manage the number of tools exposed to the language model (especially in envir
 
 -   If `MCP_TOOL_PACKAGE` is set to a valid package name defined in `config/tool_packages.yaml`, only the tools listed in that package will be loaded.
 -   If `MCP_TOOL_PACKAGE` is **not set** or is empty, the `full` package (containing all tools) is loaded by default.
--   If `MCP_TOOL_PACKAGE` is set to an invalid package name, the `none` package is loaded (no tools except `list_tool_packages`), and a warning is logged.
--   Setting `MCP_TOOL_PACKAGE=none` explicitly loads no tools (except `list_tool_packages`).
+-   If `MCP_TOOL_PACKAGE` is set to an invalid package name, the `none` package is loaded (no tools at all, not even `list_tool_packages`), and a warning is logged.
+-   Setting `MCP_TOOL_PACKAGE=none` explicitly loads no tools at all — `list_tool_packages` is not exposed either, so a client cannot discover the other packages from this state.
 
 ### Available Packages (Default)
 
@@ -264,7 +276,7 @@ number of tools each one actually serves over `tools/list`, including `list_tool
 | `custom_tables` | 9 | Generic CRUD against any table |
 | `get_request_tools` | 39 | Request, catalog, and expense oriented subset |
 | `full` | 107 | Everything except the agile suite (default) |
-| `none` | 0 | No tools except `list_tool_packages` |
+| `none` | 0 | No tools at all, including no `list_tool_packages` |
 
 Note that `full` does **not** include the agile tools (stories, epics, scrum tasks,
 projects). They are implemented and fully supported, but kept out of the default package

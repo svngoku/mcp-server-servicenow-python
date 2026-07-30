@@ -10,6 +10,7 @@ import logging
 import os
 from typing import Any, Dict, List, Union
 
+import anyio.to_thread
 import mcp.types as types
 import yaml
 from mcp import MCPError
@@ -60,8 +61,20 @@ def _package_version() -> str:
         return "0.0.0+unknown"
 
 
+class ToolSerializationError(Exception):
+    """Raised when a tool's result cannot be serialized for transport.
+
+    Signalled as an exception rather than an error-shaped payload so a failure can
+    never be returned to the client as a successful result.
+    """
+
+
 def serialize_tool_output(result: Any, tool_name: str) -> str:
-    """Serializes tool output to a string, preferably JSON indented."""
+    """Serializes tool output to a string, preferably JSON indented.
+
+    Raises:
+        ToolSerializationError: If the result cannot be serialized.
+    """
     try:
         if isinstance(result, str):
             # If it's already a string, assume it's intended as such
@@ -96,10 +109,7 @@ def serialize_tool_output(result: Any, tool_name: str) -> str:
             return str(result)
     except Exception as e:
         logger.error(f"Error during serialization for tool '{tool_name}': {e}", exc_info=True)
-        # Return an error message string formatted as JSON
-        return json.dumps(
-            {"error": f"Serialization failed for tool {tool_name}", "details": str(e)}, indent=2
-        )
+        raise ToolSerializationError(f"Serialization failed for tool {tool_name}: {e}") from e
 
 
 class ServiceNowMCP:
@@ -375,16 +385,27 @@ class ServiceNowMCP:
                 f"Failed to parse arguments for tool '{name}': {e}", is_error=True
             )
 
-        # Execute the tool implementation function
+        # Execute the tool implementation function. Tool implementations use blocking
+        # `requests` calls, and this handler runs on the transport's event loop, so
+        # running them inline would stall every other in-flight request for the
+        # duration of the ServiceNow round trip. Offload to a worker thread.
         try:
-            result = impl_func(self.config, self.auth_manager, tool_params)
+            result = await anyio.to_thread.run_sync(
+                impl_func, self.config, self.auth_manager, tool_params
+            )
             logger.debug(f"Raw result type from tool '{name}': {type(result)}")
         except Exception as e:
             logger.error(f"Error executing tool '{name}': {e}", exc_info=True)
             return self._text_result(f"Error during execution of tool '{name}': {e}", is_error=True)
 
         # Serialize the result to a string (preferably JSON) using the helper
-        serialized_string = serialize_tool_output(result, name)
+        try:
+            serialized_string = serialize_tool_output(result, name)
+        except ToolSerializationError as e:
+            # Reported as an error result: a result the client cannot read is not success.
+            logger.error(f"Failed to serialize result of tool '{name}': {e}", exc_info=True)
+            return self._text_result(str(e), is_error=True)
+
         logger.debug(f"Serialized value for tool '{name}': {serialized_string[:500]}...")
 
         return self._text_result(serialized_string)

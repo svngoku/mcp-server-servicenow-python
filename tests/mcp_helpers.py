@@ -6,7 +6,9 @@ returning complete result models, so tests drive them through anyio rather than
 calling decorator-registered functions.
 """
 
+import os
 from typing import Any, Callable, Dict, Union
+from unittest.mock import patch
 
 import anyio
 import mcp.types as types
@@ -25,9 +27,19 @@ DEFAULT_TEST_CONFIG: Dict[str, Any] = {
 }
 
 
-def build_server(config: Union[Dict, ServerConfig, None] = None) -> ServiceNowMCP:
-    """Build a ServiceNowMCP controller for tests."""
-    return ServiceNowMCP(DEFAULT_TEST_CONFIG if config is None else config)
+def build_server(
+    config: Union[Dict, ServerConfig, None] = None,
+    *,
+    tool_package: str = "full",
+) -> ServiceNowMCP:
+    """Build a ServiceNowMCP controller for tests.
+
+    `MCP_TOOL_PACKAGE` is pinned for the duration of construction. `ServiceNowMCP`
+    reads it eagerly to decide which tools to expose, so inheriting it from the
+    caller's environment would make these tests depend on the developer's shell.
+    """
+    with patch.dict(os.environ, {"MCP_TOOL_PACKAGE": tool_package}):
+        return ServiceNowMCP(DEFAULT_TEST_CONFIG if config is None else config)
 
 
 def list_tools(server: ServiceNowMCP) -> types.ListToolsResult:
@@ -54,6 +66,24 @@ def list_tools_via_client(server: ServiceNowMCP) -> types.ListToolsResult:
 
         async with Client(server.mcp_server, mode="2026-07-28") as client:
             return await client.list_tools()
+
+    return anyio.run(_run)
+
+
+def call_tool_via_client(
+    server: ServiceNowMCP, name: str, arguments: Dict[str, Any]
+) -> types.CallToolResult:
+    """Call a tool through a real MCP client over the in-memory transport.
+
+    Unlike `call_tool`, this goes through the SDK dispatcher, so it also covers the
+    `Server(on_call_tool=...)` wiring and protocol-level result decoration.
+    """
+
+    async def _run() -> types.CallToolResult:
+        from mcp import Client
+
+        async with Client(server.mcp_server, mode="2026-07-28") as client:
+            return await client.call_tool(name, arguments)
 
     return anyio.run(_run)
 

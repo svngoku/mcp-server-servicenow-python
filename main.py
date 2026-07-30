@@ -38,6 +38,7 @@ import os
 
 import uvicorn
 from dotenv import load_dotenv
+from mcp.server.transport_security import TransportSecuritySettings
 
 from servicenow_mcp.server import ServiceNowMCP
 from servicenow_mcp.utils.config import (
@@ -114,6 +115,39 @@ def create_config_from_env() -> ServerConfig:
     )
 
 
+LOOPBACK_HOSTS = {"127.0.0.1", "localhost", "::1"}
+
+
+def _transport_security(host: str) -> TransportSecuritySettings | None:
+    """Resolve Host/Origin validation settings for the bind address.
+
+    Returning None lets the SDK apply its own default, which enables DNS-rebinding
+    protection scoped to localhost for a loopback bind. For a non-loopback bind the
+    SDK applies no protection, so an allowlist has to be supplied explicitly via
+    MCP_ALLOWED_HOSTS / MCP_ALLOWED_ORIGINS (comma-separated, `host:*` patterns
+    accepted) if the endpoint is reachable beyond a trusted network boundary.
+    """
+    allowed_hosts = [h for h in os.getenv("MCP_ALLOWED_HOSTS", "").split(",") if h.strip()]
+    allowed_origins = [o for o in os.getenv("MCP_ALLOWED_ORIGINS", "").split(",") if o.strip()]
+
+    if allowed_hosts or allowed_origins:
+        return TransportSecuritySettings(
+            enable_dns_rebinding_protection=True,
+            allowed_hosts=[h.strip() for h in allowed_hosts],
+            allowed_origins=[o.strip() for o in allowed_origins],
+        )
+
+    if host not in LOOPBACK_HOSTS:
+        logger.warning(
+            "Binding %s: the MCP endpoint accepts tool calls from any client that can "
+            "reach it, using this server's ServiceNow credentials. This server does not "
+            "authenticate callers, so restrict access at the network boundary and set "
+            "MCP_ALLOWED_HOSTS / MCP_ALLOWED_ORIGINS to enable Host/Origin validation.",
+            host,
+        )
+    return None
+
+
 def build_http_app(config: ServerConfig, *, host: str, debug: bool = False):
     """
     Build the Starlette app serving the ServiceNow MCP server over Streamable HTTP.
@@ -134,6 +168,7 @@ def build_http_app(config: ServerConfig, *, host: str, debug: bool = False):
     return controller.mcp_server.streamable_http_app(
         streamable_http_path=os.getenv("MCP_HTTP_PATH", "/mcp"),
         host=host,
+        transport_security=_transport_security(host),
         debug=debug,
     )
 
@@ -150,9 +185,10 @@ def main() -> None:
     config = create_config_from_env()
     logger.info(f"Initializing ServiceNow MCP server for instance: {config.instance_url}")
 
-    # Bind all interfaces by default so the port published by the container is
-    # actually reachable, and honour PORT (which the Dockerfile/Alpic set).
-    host = os.getenv("HOST", "0.0.0.0")
+    # Loopback by default: this endpoint is unauthenticated, so binding every
+    # interface has to be a deliberate choice. Deployments that need external
+    # reachability set HOST explicitly (the Dockerfile sets HOST=0.0.0.0).
+    host = os.getenv("HOST", "127.0.0.1")
     port = int(os.getenv("PORT", "3000"))
 
     app = build_http_app(config, host=host, debug=debug)

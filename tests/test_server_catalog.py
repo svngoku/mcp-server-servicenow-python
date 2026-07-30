@@ -13,6 +13,7 @@ import unittest
 from tests.mcp_helpers import (
     build_server,
     call_tool,
+    call_tool_via_client,
     list_tools,
     list_tools_via_client,
     patch_tool_impl,
@@ -122,6 +123,82 @@ class TestServerCatalog(unittest.TestCase):
 
         self.assertTrue(result.is_error)
         self.assertIn("Invalid arguments", result.content[0].text)
+
+
+class TestServerToolDispatchContract(unittest.TestCase):
+    """Protocol-level guarantees of the tools/call handler."""
+
+    def setUp(self):
+        self.server = build_server()
+
+    def test_tool_implementations_run_off_the_event_loop(self):
+        """Blocking ServiceNow I/O must not execute on the transport's event loop.
+
+        Tool implementations use synchronous `requests`; running them inline would
+        stall every other in-flight request for the duration of the round trip.
+        """
+        import threading
+
+        handler_thread = threading.current_thread().ident
+        seen = {}
+
+        def fake_impl(config, auth_manager, params):
+            seen["thread"] = threading.current_thread().ident
+            return {"ok": True}
+
+        patch_tool_impl(self.server, "list_catalog_items", fake_impl)
+        result = call_tool(self.server, "list_catalog_items", {})
+
+        self.assertFalse(result.is_error)
+        self.assertIn("thread", seen)
+        self.assertNotEqual(
+            seen["thread"], handler_thread,
+            "tool implementation ran on the calling/event-loop thread",
+        )
+
+    def test_unserializable_result_is_reported_as_an_error(self):
+        """A result the client cannot read is a failure, not a success.
+
+        Guards against reporting `isError: False` while the payload is an
+        error-shaped blob the caller would treat as real data.
+        """
+
+        class Unserializable:
+            def model_dump(self):
+                raise RuntimeError("boom")
+
+        patch_tool_impl(
+            self.server, "list_catalog_items",
+            lambda config, auth_manager, params: Unserializable(),
+        )
+        result = call_tool(self.server, "list_catalog_items", {})
+
+        self.assertTrue(result.is_error)
+        self.assertIn("Serialization failed", result.content[0].text)
+
+    def test_build_server_ignores_ambient_tool_package(self):
+        """Test setup must not depend on the developer's MCP_TOOL_PACKAGE."""
+        import os
+        from unittest.mock import patch as _patch
+
+        with _patch.dict(os.environ, {"MCP_TOOL_PACKAGE": "none"}):
+            server = build_server()
+        self.assertEqual(server.current_package_name, "full")
+        self.assertIn("list_catalog_items", server.served_tool_names)
+
+    def test_tools_call_works_through_the_real_dispatcher(self):
+        """Covers the Server(on_call_tool=...) wiring, not just the handler body.
+
+        The direct-invocation helpers would still pass if the handler were never
+        registered with the low-level Server.
+        """
+        result = call_tool_via_client(
+            self.server, "list_tool_packages", {"random_string": "x"}
+        )
+
+        self.assertFalse(result.is_error)
+        self.assertEqual(result.result_type, "complete")
+        self.assertEqual(json.loads(result.content[0].text)["current_package"], "full")
 
 
 if __name__ == "__main__":

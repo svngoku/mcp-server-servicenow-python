@@ -8,7 +8,7 @@ import logging
 from typing import Any, Dict, List, Optional
 
 import requests
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
 
 from servicenow_mcp.auth.auth_manager import AuthManager
 from servicenow_mcp.utils.config import ServerConfig
@@ -83,8 +83,24 @@ class DeleteCatalogItemVariableParams(BaseModel):
 
     variable_id: str = Field(
         ...,
-        description="The sys_id of the catalog item variable to delete",
+        description="The sys_id (32 hex characters) of the catalog item variable to delete",
     )
+
+    @field_validator("variable_id")
+    @classmethod
+    def _validate_sys_id(cls, value: str) -> str:
+        """Require a literal ServiceNow sys_id.
+
+        This value is interpolated into the path of an authenticated DELETE request, so
+        anything other than a bare sys_id (path separators, query delimiters, an empty
+        string) could address a record or endpoint the caller did not name.
+        """
+        candidate = value.strip()
+        if len(candidate) != 32 or not all(c in "0123456789abcdefABCDEF" for c in candidate):
+            raise ValueError(
+                "variable_id must be a ServiceNow sys_id: exactly 32 hexadecimal characters"
+            )
+        return candidate
 
 
 def create_catalog_item_variable(

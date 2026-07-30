@@ -4,7 +4,9 @@ Tests for the catalog item variables tools.
 
 import unittest
 from unittest.mock import MagicMock, patch
+
 import requests
+from pydantic import ValidationError
 
 from servicenow_mcp.auth.auth_manager import AuthManager
 from servicenow_mcp.tools.catalog_variables import (
@@ -17,7 +19,10 @@ from servicenow_mcp.tools.catalog_variables import (
     list_catalog_item_variables,
     update_catalog_item_variable,
 )
-from servicenow_mcp.utils.config import ServerConfig, AuthConfig, AuthType, BasicAuthConfig
+from servicenow_mcp.utils.config import AuthConfig, AuthType, BasicAuthConfig, ServerConfig
+
+# A well-formed ServiceNow sys_id: 32 hexadecimal characters.
+VALID_SYS_ID = "a1b2c3d4e5f60718293a4b5c6d7e8f90"
 
 
 class TestCatalogVariablesTools(unittest.TestCase):
@@ -359,7 +364,7 @@ class TestCatalogVariablesTools(unittest.TestCase):
         result = delete_catalog_item_variable(
             self.config,
             self.auth_manager,
-            DeleteCatalogItemVariableParams(variable_id="var1"),
+            DeleteCatalogItemVariableParams(variable_id=VALID_SYS_ID),
         )
 
         self.assertTrue(result["success"])
@@ -368,7 +373,7 @@ class TestCatalogVariablesTools(unittest.TestCase):
         args, kwargs = mock_delete.call_args
         self.assertEqual(
             args[0],
-            "https://test.service-now.com/api/now/table/item_option_new/var1",
+            f"https://test.service-now.com/api/now/table/item_option_new/{VALID_SYS_ID}",
         )
         self.assertEqual(kwargs["timeout"], self.config.timeout)
 
@@ -380,11 +385,34 @@ class TestCatalogVariablesTools(unittest.TestCase):
         result = delete_catalog_item_variable(
             self.config,
             self.auth_manager,
-            DeleteCatalogItemVariableParams(variable_id="var1"),
+            DeleteCatalogItemVariableParams(variable_id=VALID_SYS_ID),
         )
 
         self.assertFalse(result["success"])
         self.assertIn("Test error", result["message"])
+
+    def test_delete_catalog_item_variable_rejects_non_sys_id(self):
+        """variable_id is interpolated into a DELETE path, so it must be a real sys_id.
+
+        Without this, a value containing path or query delimiters would address a record
+        or endpoint the caller never named.
+        """
+        for bad in (
+            "../../../sys_user/a1b2c3d4e5f60718293a4b5c6d7e8f90",
+            "a1b2c3d4e5f60718293a4b5c6d7e8f90?sysparm_query=x",
+            "",
+            "   ",
+            "var1",
+            "z" * 32,
+        ):
+            with self.subTest(variable_id=bad):
+                with self.assertRaises(ValidationError):
+                    DeleteCatalogItemVariableParams(variable_id=bad)
+
+    def test_delete_catalog_item_variable_accepts_sys_id(self):
+        """A bare 32-character hexadecimal sys_id is accepted and normalized."""
+        params = DeleteCatalogItemVariableParams(variable_id=f"  {VALID_SYS_ID}  ")
+        self.assertEqual(params.variable_id, VALID_SYS_ID)
 
 
 if __name__ == "__main__":

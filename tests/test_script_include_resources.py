@@ -4,6 +4,8 @@ Tests for the script include resources.
 This module contains tests for the script include resources in the ServiceNow MCP server.
 """
 
+# ruff: noqa: E402  -- the module-level skip below must precede the imports it guards,
+# so the remaining imports are deliberately not at the top of the file.
 import pytest
 
 # The module under test, `servicenow_mcp.resources.script_includes`, has never existed in this repository: there is no

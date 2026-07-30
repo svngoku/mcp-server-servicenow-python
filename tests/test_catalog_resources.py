@@ -2,6 +2,8 @@
 Tests for the ServiceNow MCP catalog resources.
 """
 
+# ruff: noqa: E402  -- the module-level skip below must precede the imports it guards,
+# so the remaining imports are deliberately not at the top of the file.
 import pytest
 
 # The module under test, `servicenow_mcp.resources.catalog`, has never existed in this repository: there is no

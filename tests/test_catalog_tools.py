@@ -352,6 +352,8 @@ class TestCatalogTools(unittest.TestCase):
         )
         self.assertEqual(kwargs["params"]["sysparm_display_value"], "true")
         self.assertEqual(kwargs["params"]["sysparm_exclude_reference_link"], "true")
+        # An unresponsive instance must not hang the request indefinitely.
+        self.assertEqual(kwargs["timeout"], self.config.timeout)
 
     @patch("servicenow_mcp.tools.catalog_tools.requests.get")
     def test_list_catalogs_error(self, mock_get):
